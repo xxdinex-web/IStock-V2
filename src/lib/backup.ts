@@ -139,36 +139,74 @@ export async function exportBackupArchive(): Promise<{ zip: Buffer; fileCount: n
   return { zip: writeZip([{ name: "backup.json", data: json }, { name: "README.txt", data: readme }, ...entries]), fileCount: included.length, missing };
 }
 
-// Extracts a "natural key" where clause for entities that have a real-world
-// unique identifier distinct from their database id (IMEI, SKU, lot number,
-// etc.) — used as a second duplicate check beyond id, so restoring into a
-// database that already has the same business record (created independently,
-// with a different id) still doesn't produce a duplicate.
-function naturalKeyWhere(entity: EntityName, record: Record<string, unknown>): Record<string, unknown> | null {
-  switch (entity) {
-    case "phoneModel":
-      return { brand_modelName: { brand: record.brand, modelName: record.modelName } };
-    case "phoneVariant":
-      return { phoneModelId_variantName: { phoneModelId: record.phoneModelId, variantName: record.variantName } };
-    case "lot":
-      return { lotNumber: record.lotNumber };
-    case "phone":
-      return { imei: record.imei };
-    case "accessory":
-      return { sku: record.sku };
-    case "sale":
-      return { saleNumber: record.saleNumber };
-    case "invoice":
-      return { invoiceNumber: record.invoiceNumber };
-    case "return":
-      return { returnNumber: record.returnNumber };
-    case "returnInvoice":
-      return { creditNoteNumber: record.creditNoteNumber };
-    case "quotation":
-      return { quoteNumber: record.quoteNumber };
-    default:
-      return null;
+// "Natural keys": real-world unique identifiers distinct from the database id (IMEI, SKU, lot
+// number…). Used as a second duplicate check beyond id, so restoring into a database that already
+// has the same business record (created separately, with a different id) doesn't duplicate it.
+// activeOnly: the key is only unique among non-deleted rows (IMEIs of deleted phones can repeat),
+// so a live record is matched against live rows, and a deleted one against every row.
+const NATURAL_KEYS: Partial<Record<EntityName, { fields: string[]; activeOnly?: boolean }>> = {
+  phoneModel: { fields: ["brand", "modelName"] },
+  phoneVariant: { fields: ["phoneModelId", "variantName"] },
+  lot: { fields: ["lotNumber"] },
+  phone: { fields: ["imei"], activeOnly: true },
+  accessory: { fields: ["sku"] },
+  sale: { fields: ["saleNumber"] },
+  invoice: { fields: ["invoiceNumber"] },
+  return: { fields: ["returnNumber"] },
+  returnInvoice: { fields: ["creditNoteNumber"] },
+  quotation: { fields: ["quoteNumber"] },
+};
+
+const LOOKUP_CHUNK = 1000;
+const CREATE_CHUNK = 200;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  return out;
+}
+
+type Delegate = {
+  findMany: (args: unknown) => Promise<Record<string, unknown>[]>;
+  create: (args: unknown) => Promise<unknown>;
+  createMany: (args: unknown) => Promise<{ count: number }>;
+};
+
+/** Ids (from `ids`) that already exist in the table — one query per 1000 ids. */
+async function existingIds(delegate: Delegate, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const part of chunks(ids, LOOKUP_CHUNK)) {
+    for (const row of await delegate.findMany({ where: { id: { in: part } }, select: { id: true } })) found.add(String(row.id));
   }
+  return found;
+}
+
+/**
+ * Adds rows in batches. createMany(skipDuplicates) = INSERT … ON CONFLICT DO NOTHING, so a row
+ * that clashes with any unique rule is skipped, never duplicated. If a batch fails (e.g. a row
+ * points at something missing), its rows are retried one by one so only the bad ones fail.
+ */
+async function createInBatches(delegate: Delegate, rows: Record<string, unknown>[]) {
+  let created = 0;
+  let skipped = 0;
+  let errors = 0;
+  for (const part of chunks(rows, CREATE_CHUNK)) {
+    try {
+      const result = await delegate.createMany({ data: part, skipDuplicates: true });
+      created += result.count;
+      skipped += part.length - result.count;
+    } catch {
+      for (const row of part) {
+        try {
+          await delegate.create({ data: row });
+          created++;
+        } catch {
+          errors++;
+        }
+      }
+    }
+  }
+  return { created, skipped, errors };
 }
 
 export type ImportSummary = {
@@ -206,17 +244,22 @@ export async function importBackupArchive(file: Buffer, currentUserId: string): 
       return at >= 0 ? { key: name.slice(at + FILE_PREFIX.length), data } : null;
     })
     .filter((entry): entry is { key: string; data: Buffer } => Boolean(entry && entry.key));
-  for (const entry of imageEntries) {
-    try {
-      if (await fileExists(entry.key)) {
-        skipped++;
-        continue;
-      }
-      await uploadFile(entry.data, entry.key, contentTypeFor(entry.key));
-      created++;
-    } catch {
-      errors++;
-    }
+  // A few at a time, so many images don't run past the time limit.
+  for (const part of chunks(imageEntries, 6)) {
+    await Promise.all(
+      part.map(async (entry) => {
+        try {
+          if (await fileExists(entry.key)) {
+            skipped++;
+            return;
+          }
+          await uploadFile(entry.data, entry.key, contentTypeFor(entry.key));
+          created++;
+        } catch {
+          errors++;
+        }
+      })
+    );
   }
   result.summary.push({ entity: "files", created, skipped, errors });
   return result;
@@ -239,6 +282,9 @@ export async function importBackup(fileText: string, currentUserId: string): Pro
   }
 
   const summary: ImportSummary = [];
+  // Each table is checked with a couple of queries (not one per record) so a big backup finishes
+  // well inside the server's time limit. Only missing rows are added; nothing is changed.
+  const userIds = new Set((await prisma.user.findMany({ select: { id: true } })).map((user) => user.id));
 
   for (const entity of ENTITY_ORDER) {
     const records = parsed.data[entity];
@@ -246,78 +292,79 @@ export async function importBackup(fileText: string, currentUserId: string): Pro
       summary.push({ entity, created: 0, skipped: 0, errors: 0 });
       continue;
     }
-
-    const delegate = (prisma as unknown as Record<
-      string,
-      { findUnique: (args: unknown) => Promise<unknown>; findFirst: (args: unknown) => Promise<unknown>; create: (args: unknown) => Promise<unknown> }
-    >)[entity];
-
-    let created = 0;
+    const delegate = (prisma as unknown as Record<string, Delegate>)[entity];
     let skipped = 0;
     let errors = 0;
+    try {
+      const byId = await existingIds(delegate, records.map((record) => record.id).filter((id): id is string => typeof id === "string"));
 
-    for (const rawRecord of records) {
-      const record = { ...rawRecord };
-      // Sale.createdById points at a User, which is never exported/imported —
-      // re-link every restored sale to whichever admin is running the import.
-      if (entity === "sale" && "createdById" in record) {
-        record.createdById = currentUserId;
+      // Natural keys already in the database (e.g. a phone with this IMEI under another id).
+      const natural = NATURAL_KEYS[entity];
+      const keyOf = (row: Record<string, unknown>) => natural!.fields.map((field) => String(row[field] ?? "")).join("\u0000");
+      const takenKeys = new Set<string>(); // every row
+      const liveKeys = new Set<string>(); // rows that aren't deleted
+      if (natural) {
+        const [first] = natural.fields;
+        const values = Array.from(new Set(records.map((record) => record[first]).filter((value) => value !== null && value !== undefined && value !== "")));
+        const select = Object.fromEntries([...natural.fields, ...(natural.activeOnly ? ["deletedAt"] : [])].map((field) => [field, true]));
+        for (const part of chunks(values, LOOKUP_CHUNK)) {
+          for (const row of await delegate.findMany({ where: { [first]: { in: part } }, select })) {
+            takenKeys.add(keyOf(row));
+            if (!row.deletedAt) liveKeys.add(keyOf(row));
+          }
+        }
       }
 
-      try {
-        const existingById = record.id ? await delegate.findUnique({ where: { id: record.id } }) : null;
-        if (existingById) {
+      const toCreate: Record<string, unknown>[] = [];
+      for (const rawRecord of records) {
+        if (typeof rawRecord.id === "string" && byId.has(rawRecord.id)) {
           skipped++;
           continue;
         }
-        const naturalWhere = naturalKeyWhere(entity, record);
-        if (naturalWhere) {
-          const existingByKey = await delegate.findFirst({ where: naturalWhere });
-          if (existingByKey) {
-            skipped++;
-            continue;
-          }
+        if (natural && (natural.activeOnly && !rawRecord.deletedAt ? liveKeys : takenKeys).has(keyOf(rawRecord))) {
+          skipped++;
+          continue;
         }
-        await delegate.create({ data: record });
-        created++;
-      } catch {
-        errors++;
+        const record = { ...rawRecord };
+        // Keep who made the sale when that user exists here; otherwise credit the admin importing.
+        if (entity === "sale" && !(typeof record.createdById === "string" && userIds.has(record.createdById))) record.createdById = currentUserId;
+        toCreate.push(record);
       }
+      const result = await createInBatches(delegate, toCreate);
+      summary.push({ entity, created: result.created, skipped: skipped + result.skipped, errors: errors + result.errors });
+    } catch {
+      errors = records.length - skipped;
+      summary.push({ entity, created: 0, skipped, errors });
     }
-
-    summary.push({ entity, created, skipped, errors });
   }
 
   // Company details, item comments and price history (kept in the activity log).
   if (Array.isArray(parsed.auditRecords) && parsed.auditRecords.length) {
-    let created = 0;
+    const rows = parsed.auditRecords.filter((raw) => BUSINESS_AUDIT_ACTIONS.includes(String(raw.action)));
+    const delegate = prisma.auditLog as unknown as Delegate;
     let skipped = 0;
-    let errors = 0;
-    const userIds = new Set((await prisma.user.findMany({ select: { id: true } })).map((user) => user.id));
-    for (const raw of parsed.auditRecords) {
-      if (!BUSINESS_AUDIT_ACTIONS.includes(String(raw.action))) continue;
-      try {
-        if (raw.id && (await prisma.auditLog.findUnique({ where: { id: String(raw.id) } }))) {
-          skipped++;
-          continue;
-        }
-        await prisma.auditLog.create({
-          data: {
-            id: raw.id ? String(raw.id) : undefined,
-            action: String(raw.action),
-            entityType: String(raw.entityType ?? ""),
-            entityId: String(raw.entityId ?? ""),
-            userId: typeof raw.userId === "string" && userIds.has(raw.userId) ? raw.userId : null,
-            details: (raw.details ?? {}) as object,
-            createdAt: raw.createdAt ? new Date(String(raw.createdAt)) : undefined,
-          },
-        });
-        created++;
-      } catch {
-        errors++;
-      }
+    try {
+      const byId = await existingIds(delegate, rows.map((raw) => raw.id).filter((id): id is string => typeof id === "string"));
+      const toCreate = rows
+        .filter((raw) => {
+          const exists = typeof raw.id === "string" && byId.has(raw.id);
+          if (exists) skipped++;
+          return !exists;
+        })
+        .map((raw) => ({
+          id: raw.id ? String(raw.id) : undefined,
+          action: String(raw.action),
+          entityType: String(raw.entityType ?? ""),
+          entityId: String(raw.entityId ?? ""),
+          userId: typeof raw.userId === "string" && userIds.has(raw.userId) ? raw.userId : null,
+          details: (raw.details ?? {}) as object,
+          createdAt: raw.createdAt ? new Date(String(raw.createdAt)) : undefined,
+        }));
+      const result = await createInBatches(delegate, toCreate);
+      summary.push({ entity: "businessRecords", created: result.created, skipped: skipped + result.skipped, errors: result.errors });
+    } catch {
+      summary.push({ entity: "businessRecords", created: 0, skipped, errors: rows.length - skipped });
     }
-    summary.push({ entity: "businessRecords", created, skipped, errors });
   }
 
   return { summary, invalid: false };

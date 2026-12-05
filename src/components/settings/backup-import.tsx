@@ -7,6 +7,10 @@ import type { ImportSummary } from "@/lib/backup";
 
 const DIRECT_LIMIT = 7 * 1024 * 1024; // server actions accept up to 8 MB
 
+// A server action answers "undefined" when the server timed out or crashed instead of replying.
+const NO_REPLY =
+  "The server stopped before the import finished (it took too long). Whatever was added so far is kept — import only adds what's missing, so press Import Backup again to continue.";
+
 const LABELS: Record<string, string> = {
   files: "Images & files",
   businessRecords: "Company details, comments & price history",
@@ -51,6 +55,7 @@ export function BackupImport() {
     try {
       let result: Awaited<ReturnType<typeof importUploadedBackup>>;
       const upload = await startBackupUpload(file.name, file.size);
+      if (!upload) throw new Error("The server didn't respond — check your connection and try again.");
       if (!upload.ok) throw new Error(upload.error);
       setStage("uploading");
       try {
@@ -65,6 +70,7 @@ export function BackupImport() {
         formData.set("backupFile", file);
         result = await importBackupDirect(formData);
       }
+      if (!result) throw new Error(NO_REPLY);
       if (!result.ok) throw new Error(result.error);
       setSummary(result.summary);
       setStage("done");
