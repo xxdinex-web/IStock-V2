@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
 
@@ -42,9 +42,56 @@ export async function uploadFile(buffer: Buffer, key: string, contentType: strin
   return key;
 }
 
-/** Generates a short-lived (1 hour) signed URL to read back a previously-uploaded file. */
-export async function getSignedDownloadUrl(key: string): Promise<string> {
-  return getSignedUrl(getClient(), new GetObjectCommand({ Bucket: getBucket(), Key: key }), { expiresIn: 3600 });
+/**
+ * Generates a short-lived (1 hour) signed URL to read back a previously-uploaded file. Pass
+ * `downloadAs` to make the browser save it under that file name instead of opening it.
+ */
+export async function getSignedDownloadUrl(key: string, downloadAs?: string): Promise<string> {
+  return getSignedUrl(
+    getClient(),
+    new GetObjectCommand({ Bucket: getBucket(), Key: key, ...(downloadAs ? { ResponseContentDisposition: `attachment; filename="${downloadAs.replace(/"/g, "")}"` } : {}) }),
+    { expiresIn: 3600 }
+  );
+}
+
+/** Signed URL the browser can PUT a file to directly (bypasses the app server's upload size limit). */
+export async function getSignedUploadUrl(key: string, contentType: string, expiresIn = 900): Promise<string> {
+  return getSignedUrl(getClient(), new PutObjectCommand({ Bucket: getBucket(), Key: key, ContentType: contentType }), { expiresIn });
+}
+
+/** Reads a stored file's bytes (null if it doesn't exist). */
+export async function downloadFile(key: string): Promise<{ data: Buffer; contentType: string } | null> {
+  try {
+    const result = await getClient().send(new GetObjectCommand({ Bucket: getBucket(), Key: key }));
+    const bytes = await result.Body?.transformToByteArray();
+    if (!bytes) return null;
+    return { data: Buffer.from(bytes), contentType: result.ContentType || "application/octet-stream" };
+  } catch (error) {
+    if ((error as { name?: string }).name === "NoSuchKey" || (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null;
+    throw error;
+  }
+}
+
+/** True if a file is stored under `key`. */
+export async function fileExists(key: string): Promise<boolean> {
+  try {
+    await getClient().send(new HeadObjectCommand({ Bucket: getBucket(), Key: key }));
+    return true;
+  } catch (error) {
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status === 404 || (error as { name?: string }).name === "NotFound") return false;
+    throw error;
+  }
+}
+
+export async function deleteFile(key: string): Promise<void> {
+  await getClient().send(new DeleteObjectCommand({ Bucket: getBucket(), Key: key }));
+}
+
+/** Files under a folder prefix, with their last-modified time. */
+export async function listFiles(prefix: string): Promise<{ key: string; lastModified: Date | null; size: number }[]> {
+  const result = await getClient().send(new ListObjectsV2Command({ Bucket: getBucket(), Prefix: prefix, MaxKeys: 1000 }));
+  return (result.Contents ?? []).map((item) => ({ key: item.Key ?? "", lastModified: item.LastModified ?? null, size: item.Size ?? 0 })).filter((item) => item.key);
 }
 
 /**

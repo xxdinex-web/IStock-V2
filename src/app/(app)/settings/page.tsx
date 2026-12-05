@@ -9,7 +9,8 @@ import { canManageUsers } from "@/lib/rbac";
 import { PageHeader } from "@/components/ui/page-header";
 import { InfoHelp } from "@/components/ui/info-help";
 import { Card } from "@/components/ui/card";
-import { importBackup, type ImportSummary } from "@/lib/backup";
+import type { ImportSummary } from "@/lib/backup";
+import { BackupImport } from "@/components/settings/backup-import";
 import { COMPANY_FIELDS, COMPANY_PROFILE_ACTION, companyContactLines, getCompanyLogoUrl, getCompanyProfile, type CompanyProfile } from "@/lib/company";
 import { buildKey, uploadFile } from "@/lib/storage";
 import { logAppError } from "@/lib/error-log";
@@ -31,6 +32,9 @@ type SettingsSearchParams = {
   companySaved?: string;
   companyError?: string;
 };
+
+// Backup imports (records + images) run as server actions on this page and can take a while.
+export const maxDuration = 60;
 
 export default async function SettingsPage({ searchParams }: { searchParams?: SettingsSearchParams }) {
   const session = await getServerSession(authOptions);
@@ -185,31 +189,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     await prisma.auditLog.create({ data: { action: "PasswordChange", entityType: "User", entityId: currentUserId, userId: currentUserId, details: {} } });
 
     redirect("/settings?pwSuccess=1");
-  }
-
-  async function importBackupAction(formData: FormData) {
-    "use server";
-
-    if (!isAdmin) return;
-    const file = formData.get("backupFile");
-    if (!(file instanceof File) || file.size === 0) return;
-
-    const text = await file.text();
-    const { summary, invalid } = await importBackup(text, session!.user.id);
-
-    await prisma.auditLog.create({
-      data: {
-        action: "BackupImport",
-        entityType: "Backup",
-        entityId: file.name,
-        userId: session!.user.id,
-        details: invalid ? { invalid: true } : { summary },
-      },
-    });
-
-    revalidatePath("/settings");
-    revalidatePath("/dashboard");
-    redirect("/settings?imported=1");
   }
 
   const importDetails = lastImportLog?.details as { invalid?: boolean; summary?: ImportSummary } | null;
@@ -438,11 +417,12 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
           <h2 className="mb-3 flex items-center gap-1.5 text-lg font-semibold">
             Database Backup
             <InfoHelp size="sm" title="Database Backup">
-              Export every business record to a single JSON file, or import one back in. Imports are additive only — anything that already exists (matched by ID, IMEI, SKU, etc.) is left untouched, so importing is always safe to re-run.
+              Download a .zip with every business record and every image (payment slips, receipts, logo), or import one back in. Imports are additive only — anything that already exists (matched by ID, IMEI, SKU, etc.) is left untouched, so importing is always safe to re-run.
             </InfoHelp>
           </h2>
           <p className="mb-3 text-sm text-slate-600">
-            Export downloads every business record (inventory, sales, quotations, lots, customers, suppliers, financials) as a single JSON file.
+            Download Backup saves one .zip file with every business record (inventory, lots and accessory batches, sales, payments, quotations, customers,
+            suppliers, expenses, company details, item comments, price history) plus every image and document — payment slips, expense and tax receipts and the company logo.
             User accounts and passwords are never included. Importing that file elsewhere — or back into this system — only ever adds records that
             don&apos;t already exist (matched by ID and by natural keys like IMEI, SKU, or lot/sale/invoice number); anything that already exists is left
             untouched, so re-importing the same backup, or importing into a system with overlapping data, can never overwrite or duplicate a record.
@@ -451,17 +431,13 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
           {isAdmin ? (
             <div className="grid gap-3">
               <a href="/api/backup/export" className="btn btn-md btn-primary">
-                Download Backup
+                Download Backup (records + images, .zip)
               </a>
-              <form action={importBackupAction} className="grid gap-2">
-                <label className="grid gap-1 text-sm text-slate-700">
-                  Import from file
-                  <input type="file" name="backupFile" accept="application/json" required className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-                </label>
-                <button type="submit" className="btn btn-md btn-secondary">
-                  Import Backup
-                </button>
-              </form>
+              <p className="-mt-1 text-xs text-slate-500">
+                Large backups can take up to a minute to prepare. Need just the records?{" "}
+                <a href="/api/backup/export?format=json" className="underline">Download records only (.json)</a>
+              </p>
+              <BackupImport />
             </div>
           ) : (
             <p className="text-sm text-slate-600">Only admins can export or import backups.</p>
