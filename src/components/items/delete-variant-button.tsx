@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import { Trash2 } from "lucide-react";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { Modal, modalButton } from "@/components/ui/modal";
+import { useSavingTransition } from "@/components/ui/saving";
 
 export function DeleteVariantButton({
   variantId,
@@ -22,7 +24,7 @@ export function DeleteVariantButton({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Deleting…");
 
   function close() {
     setOpen(false);
@@ -39,8 +41,10 @@ export function DeleteVariantButton({
         return;
       }
       close();
-      if (redirectTo) router.push(redirectTo);
-      else router.refresh();
+      if (redirectTo) {
+        startNavigation(redirectTo);
+        router.push(redirectTo);
+      } else router.refresh();
     });
   }
 

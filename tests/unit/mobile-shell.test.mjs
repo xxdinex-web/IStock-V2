@@ -53,3 +53,10 @@ test("Back navigation and table sorting are mounted in both shells", () => {
 test("the UI test harness is disabled in production", () => {
   assert.match(read("src/app/ui-test/layout.tsx"), /process\.env\.UI_TEST !== "1"\) notFound\(\)/);
 });
+
+test("table sorting never inserts elements into server-rendered headers", () => {
+  // Doing so before React has hydrated the page makes it throw the page away (errors #425/#422).
+  const sorter = read("src/components/ui/table-sorter.tsx");
+  assert.doesNotMatch(sorter, /createElement|textContent = |header.append/);
+  assert.ok(read("src/app/globals.css").includes("th[data-sort-direction]::after"));
+});

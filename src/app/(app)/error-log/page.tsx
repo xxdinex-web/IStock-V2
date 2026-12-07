@@ -1,5 +1,6 @@
 import { getServerSession } from "next-auth";
 import { Download } from "lucide-react";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canViewCost } from "@/lib/rbac";
@@ -11,6 +12,7 @@ import { ErrorResolveButton } from "@/components/ui/error-resolve-button";
 type Filter = "open" | "resolved" | "all";
 
 export default async function ErrorLogPage({ searchParams }: { searchParams: { status?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined)) {
     return (

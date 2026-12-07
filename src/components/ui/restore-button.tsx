@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { AlertTriangle, ArrowRight, CheckCircle2, HelpCircle } from "lucide-react";
 import { Modal, modalButton } from "@/components/ui/modal";
 import type { RestoreIssue, RestoreResult } from "@/lib/recycle-bin";
+import { useSavingTransition } from "@/components/ui/saving";
 
 /**
  * "Why?" chip: native hover tooltip on desktop, and click/tap toggles the full why + how
@@ -88,7 +89,7 @@ export function RestoreIssueList({ issues }: { issues: RestoreIssue[] }) {
 export function RestoreButton({ kind, id, label, action }: { kind: string; id: string; label: string; action: (formData: FormData) => Promise<RestoreResult> }) {
   const router = useRouter();
   const [report, setReport] = useState<{ title: string; issues: RestoreIssue[]; ok: boolean } | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Restoring…");
 
   function onClick() {
     const formData = new FormData();

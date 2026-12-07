@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { ifMoneyTables } from "@/lib/money-transfer-data";
 import { downloadFile, fileExists, isStorageKey, uploadFile } from "@/lib/storage";
 import { isZip, readZip, writeZip } from "@/lib/zip";
 
@@ -28,6 +29,8 @@ const ENTITY_ORDER = [
   "expense",
   "taxPayment",
   "taxPaymentReceipt",
+  "moneyTransfer",
+  "moneyTransferSlip",
 ] as const;
 
 export type EntityName = (typeof ENTITY_ORDER)[number];
@@ -67,9 +70,10 @@ async function collectBackup(): Promise<BackupFile> {
     // Every archived (soft-deleted) record is included as-is — a backup must
     // faithfully capture state, including archives, without resurrecting them.
     const delegate = (prisma as unknown as Record<string, { findMany: (args: unknown) => Promise<Record<string, unknown>[]> }>)[entity];
-    data[entity] = await delegate.findMany({ orderBy: { createdAt: "asc" } }).catch(() =>
+    const rows = delegate.findMany({ orderBy: { createdAt: "asc" } }).catch(() =>
       delegate.findMany({}),
     );
+    data[entity] = entity === "moneyTransfer" || entity === "moneyTransferSlip" ? await ifMoneyTables(rows, []) : await rows;
   }
   const auditRecords = (await prisma.auditLog.findMany({ where: { action: { in: BUSINESS_AUDIT_ACTIONS } }, orderBy: { createdAt: "asc" } })) as unknown as Record<string, unknown>[];
   return { version: BACKUP_VERSION, exportedAt: new Date().toISOString(), data, auditRecords };
@@ -90,6 +94,7 @@ function fileKeys(backup: BackupFile): string[] {
   for (const row of backup.data.payment ?? []) add(row.proofImageUrl);
   for (const row of backup.data.expense ?? []) add(row.receiptUrl);
   for (const row of backup.data.taxPaymentReceipt ?? []) add(row.fileUrl);
+  for (const row of backup.data.moneyTransferSlip ?? []) add(row.fileUrl);
   for (const row of backup.data.invoice ?? []) add(row.pdfUrl);
   for (const row of backup.data.returnInvoice ?? []) add(row.pdfUrl);
   for (const row of backup.auditRecords ?? []) {

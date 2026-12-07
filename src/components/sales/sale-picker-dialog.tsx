@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
 import { formatMoney } from "@/lib/currency";
 import { searchReturnableSales, type ReturnableSale, type SaleSearchFilters } from "@/lib/return-sale-search";
+import { useSavingTransition } from "@/components/ui/saving";
 
 /**
  * Popup for finding the sale a return belongs to: search by sale #, customer name/phone, IMEI
@@ -23,6 +24,7 @@ export function SalePickerDialog({
   const [filters, setFilters] = useState<SaleSearchFilters>({ onlyReturnable: true });
   const [result, setResult] = useState<{ sales: ReturnableSale[]; more: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [saving, startSaving] = useSavingTransition();
   const [quickTotal, setQuickTotal] = useState("");
   const [showQuick, setShowQuick] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function SalePickerDialog({
                   event.preventDefault();
                   const formData = new FormData();
                   formData.set("subtotal", quickTotal);
-                  startTransition(async () => {
+                  startSaving(async () => {
                     await quickAddSale(formData);
                     setShowQuick(false);
                     setQuickTotal("");
@@ -77,7 +79,7 @@ export function SalePickerDialog({
                 }}
               >
                 <input type="number" min={0} step="0.01" required value={quickTotal} onChange={(event) => setQuickTotal(event.target.value)} placeholder="Sale total" className={`${modalField.input} w-36`} />
-                <button className="btn btn-sm btn-primary" disabled={pending}>Add sale</button>
+                <button className="btn btn-sm btn-primary" disabled={pending || saving}>Add sale</button>
                 <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowQuick(false)}>Cancel</button>
               </form>
             ) : (

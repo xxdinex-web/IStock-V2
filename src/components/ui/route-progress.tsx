@@ -1,88 +1,64 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import toast from "react-hot-toast";
+import { finishNavigation, navigating, startFormNavigation, startNavigation, subscribeNavigation } from "@/lib/navigation-store";
 
+/** Detects navigations on the click itself (see navigation-store) and draws the bar at the top. */
 export function RouteProgress() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const key = `${pathname}?${searchParams.toString()}`;
-  const keyRef = useRef(key);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const hideTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [visible, setVisible] = useState(false);
+  const active = useSyncExternalStore(subscribeNavigation, navigating, () => null) !== null;
+  const [progress, setProgress] = useState(15);
 
-  function clearTimers() {
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (hideTimeoutRef.current) clearTimeout(hideTimeoutRef.current);
-  }
+  useEffect(() => finishNavigation(), [key]);
 
-  function start() {
-    clearTimers();
-    setVisible(true);
+  useEffect(() => {
     setProgress(15);
-    timerRef.current = setInterval(() => {
-      setProgress((current) => (current < 85 ? current + Math.random() * 8 : current));
-    }, 200);
-    // Safety net: if the navigation never completes (dropped connection, aborted fetch), don't
-    // leave the bar stuck forever.
-    hideTimeoutRef.current = setTimeout(() => {
-      setVisible(false);
-      setProgress(0);
-    }, 8000);
-  }
-
-  function finish() {
-    clearTimers();
-    setProgress(100);
-    hideTimeoutRef.current = setTimeout(() => {
-      setVisible(false);
-      setProgress(0);
-    }, 200);
-  }
+    if (!active) return;
+    const timer = setInterval(() => setProgress((current) => (current < 85 ? current + Math.random() * 8 : current)), 200);
+    return () => clearInterval(timer);
+  }, [active]);
 
   useEffect(() => {
-    if (keyRef.current !== key) {
-      keyRef.current = key;
-      finish();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-
-  useEffect(() => {
-    function handleClick(event: MouseEvent) {
+    function onClick(event: MouseEvent) {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const anchor = (event.target as HTMLElement)?.closest("a");
-      if (!anchor) return;
-      const href = anchor.getAttribute("href");
-      if (!href || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
-      try {
-        const url = new URL(href, window.location.href);
-        if (url.origin !== window.location.origin) return;
-        const nextKey = `${url.pathname}?${url.searchParams.toString()}`;
-        if (nextKey === keyRef.current) return;
-        start();
-      } catch {
-        // ignore unparsable hrefs
+      const anchor = (event.target as Element | null)?.closest?.("a");
+      const href = anchor?.getAttribute("href");
+      if (!anchor || !href) return;
+      if (href.startsWith("/api/")) {
+        // Downloads leave the page as it is; the file can take a few seconds to be built.
+        toast("Preparing your download…", { icon: "⏳", id: "download" });
+        return;
       }
+      if (anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      startNavigation(href);
     }
+    // Bubble phase on window: by now React has cancelled every form it handles itself, so what's
+    // left is a search/filter form the browser is about to load.
+    function onSubmit(event: SubmitEvent) {
+      if (!event.defaultPrevented) startFormNavigation();
+    }
+    // Coming back with the browser's Back button can restore the page exactly as it was left.
+    const onPageShow = (event: PageTransitionEvent) => event.persisted && finishNavigation();
     // Capture phase: run before Next.js Link's own handler calls preventDefault().
-    document.addEventListener("click", handleClick, true);
-    return () => document.removeEventListener("click", handleClick, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("submit", onSubmit);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("submit", onSubmit);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, []);
 
-  useEffect(() => clearTimers, []);
-
-  if (!visible) return null;
+  if (!active) return null;
 
   return (
     <div className="pointer-events-none fixed left-0 top-0 z-[100] h-1 w-full">
-      <div
-        className="h-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.7)] transition-[width] duration-200 ease-out"
-        style={{ width: `${progress}%` }}
-      />
+      <div className="h-full bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.7)] transition-[width] duration-200 ease-out" style={{ width: `${progress}%` }} />
     </div>
   );
 }

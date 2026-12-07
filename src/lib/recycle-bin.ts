@@ -6,7 +6,7 @@ import { formatMoney } from "@/lib/currency";
 import { recomputeInvoicePayments } from "@/lib/payments";
 import { recomputeLotPayments } from "@/lib/lots";
 
-export type RecycleKind = "lot" | "phone" | "variant" | "model" | "customer" | "supplier" | "accessory" | "payment" | "lotPayment";
+export type RecycleKind = "lot" | "phone" | "variant" | "model" | "customer" | "supplier" | "accessory" | "payment" | "lotPayment" | "moneyTransfer";
 
 /**
  * A reason a restore can't (fully) go ahead. "block" stops the restore; "warn" lets it
@@ -258,6 +258,9 @@ async function performRestore(kind: RecycleKind, id: string, issues: RestoreIssu
       return undefined;
     case "accessory":
       await prisma.accessory.update({ where: { id }, data: { deletedAt: null } });
+      return undefined;
+    case "moneyTransfer":
+      await prisma.moneyTransfer.update({ where: { id }, data: { deletedAt: null } });
       return undefined;
     case "payment": {
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id } });

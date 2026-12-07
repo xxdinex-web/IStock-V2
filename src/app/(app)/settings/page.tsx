@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import bcrypt from "bcryptjs";
 import { Prisma, UserRole } from "@prisma/client";
+import { requireAdmin, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canManageUsers } from "@/lib/rbac";
@@ -14,6 +15,7 @@ import { BackupImport } from "@/components/settings/backup-import";
 import { COMPANY_FIELDS, COMPANY_PROFILE_ACTION, companyContactLines, getCompanyLogoUrl, getCompanyProfile, type CompanyProfile } from "@/lib/company";
 import { buildKey, uploadFile } from "@/lib/storage";
 import { logAppError } from "@/lib/error-log";
+import { FormSaving } from "@/components/ui/saving";
 
 const ROLE_LEGEND: { role: UserRole; label: string; description: string }[] = [
   { role: "admin", label: "Admin", description: "Full access: manage users and roles, view purchase costs and margins, void invoices, and access every report." },
@@ -37,6 +39,7 @@ type SettingsSearchParams = {
 export const maxDuration = 60;
 
 export default async function SettingsPage({ searchParams }: { searchParams?: SettingsSearchParams }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const isAdmin = canManageUsers(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const currentUserId = session?.user?.id;
@@ -84,8 +87,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
 
   async function createUser(formData: FormData) {
     "use server";
-
-    if (!isAdmin) return;
+    await requireAdmin();
 
     const name = String(formData.get("name") || "").trim() || null;
     const username = String(formData.get("username") || "").trim();
@@ -115,8 +117,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
 
   async function updateUser(formData: FormData) {
     "use server";
-
-    if (!isAdmin) return;
+    const admin = await requireAdmin();
 
     const id = String(formData.get("id") || "");
     if (!id) return;
@@ -125,7 +126,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     const role = (["admin", "manager", "staff"] as const).includes(roleInput as UserRole) ? (roleInput as UserRole) : "staff";
     const isActive = formData.get("isActive") === "true";
 
-    if (id === currentUserId && (role !== "admin" || !isActive)) {
+    if (id === admin.id && (role !== "admin" || !isActive)) {
       redirect("/settings?userError=You cannot remove your own admin access or disable your own account.");
     }
 
@@ -136,8 +137,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
 
   async function resetUserPassword(formData: FormData) {
     "use server";
-
-    if (!isAdmin) return;
+    const admin = await requireAdmin();
 
     const id = String(formData.get("id") || "");
     const newPassword = String(formData.get("newPassword") || "");
@@ -153,7 +153,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await prisma.user.update({ where: { id }, data: { passwordHash } });
     await prisma.auditLog.create({
-      data: { action: "PasswordReset", entityType: "User", entityId: id, userId: currentUserId, details: { targetUsername: target!.username } },
+      data: { action: "PasswordReset", entityType: "User", entityId: id, userId: admin.id, details: { targetUsername: target!.username } },
     });
 
     revalidatePath("/settings");
@@ -162,8 +162,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
 
   async function changeOwnPassword(formData: FormData) {
     "use server";
-
-    if (!currentUserId) return;
+    const { id: ownId } = await requireUser();
 
     const currentPassword = String(formData.get("currentPassword") || "");
     const newPassword = String(formData.get("newPassword") || "");
@@ -176,7 +175,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
       redirect("/settings?pwError=New password and confirmation do not match.");
     }
 
-    const me = await prisma.user.findUnique({ where: { id: currentUserId } });
+    const me = await prisma.user.findUnique({ where: { id: ownId } });
     if (!me) return;
 
     const isValid = await bcrypt.compare(currentPassword, me.passwordHash);
@@ -185,8 +184,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await prisma.user.update({ where: { id: currentUserId }, data: { passwordHash } });
-    await prisma.auditLog.create({ data: { action: "PasswordChange", entityType: "User", entityId: currentUserId, userId: currentUserId, details: {} } });
+    await prisma.user.update({ where: { id: ownId }, data: { passwordHash } });
+    await prisma.auditLog.create({ data: { action: "PasswordChange", entityType: "User", entityId: ownId, userId: ownId, details: {} } });
 
     redirect("/settings?pwSuccess=1");
   }
@@ -221,6 +220,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
         {searchParams?.companyError ? <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{searchParams.companyError}</p> : null}
         <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
           <form action={saveCompanyProfile} className="grid gap-3 sm:grid-cols-2">
+            <FormSaving />
             {COMPANY_FIELDS.map((field) => (
               <label key={field.key} className={`grid gap-1 text-xs font-medium text-slate-600 ${field.multiline ? "sm:col-span-2" : ""}`}>
                 {field.label} <span className="font-normal text-slate-400">(optional)</span>
@@ -240,7 +240,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
                 ) : (
                   <span className="text-xs text-slate-500">No logo set</span>
                 )}
-                {isAdmin ? <input name="logo" type="file" accept="image/png,image/jpeg" className="text-xs text-slate-600 file:mr-2 file:rounded-md file:border-0 file:bg-slate-200 file:px-2 file:py-1 file:text-xs" /> : null}
+                {isAdmin ? <input name="logo" type="file" accept="image/png,image/jpeg" className="w-full min-w-0 text-xs text-slate-600 file:mr-2 file:rounded-md file:border-0 file:bg-slate-200 file:px-2 file:py-1 file:text-xs" /> : null}
                 {isAdmin && company.logoKey ? (
                   <label className="flex items-center gap-1.5 text-xs text-slate-600">
                     <input type="checkbox" name="removeLogo" value="1" /> Remove logo
@@ -325,6 +325,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
                       <>
                         <td className="px-2 py-2" colSpan={2}>
                           <form action={updateUser} className="flex flex-wrap items-center gap-2">
+                            <FormSaving />
                             <input type="hidden" name="id" value={user.id} />
                             <select name="role" defaultValue={user.role} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
                               <option value="admin">Admin</option>
@@ -340,6 +341,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
                         </td>
                         <td className="px-2 py-2">
                           <form action={resetUserPassword} className="flex items-center gap-2">
+                            <FormSaving />
                             <input type="hidden" name="id" value={user.id} />
                             <input name="newPassword" type="password" placeholder="New password" minLength={8} required className="w-32 min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs" />
                             <button type="submit" className="btn btn-xs btn-secondary">Reset</button>
@@ -367,6 +369,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
             <div className="mt-4 border-t border-slate-200 pt-4">
               <h3 className="mb-3 text-base font-semibold">Add User</h3>
               <form action={createUser} className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+                <FormSaving />
                 <input name="name" placeholder="Full name (optional)" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
                 <input name="username" placeholder="Username" required className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
                 <input name="email" type="email" placeholder="Email (optional)" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
@@ -397,6 +400,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
             <p className="mb-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">Password changed.</p>
           ) : null}
           <form action={changeOwnPassword} className="grid gap-3 md:grid-cols-3">
+            <FormSaving />
             <label className="grid min-w-0 gap-1 text-sm text-slate-700">
               Current password
               <input name="currentPassword" type="password" required className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />

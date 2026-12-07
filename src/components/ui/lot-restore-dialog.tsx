@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { Ban, Lock } from "lucide-react";
 import { Modal, modalButton } from "@/components/ui/modal";
 import { RestoreIssueList } from "@/components/ui/restore-button";
 import type { LotRestoreUnit, RestoreIssue, RestoreResult } from "@/lib/recycle-bin";
+import { useSavingTransition } from "@/components/ui/saving";
 
 /**
  * "Restore…" for a deleted lot: pick which of its deleted units come back with it. The lot is
@@ -30,7 +31,7 @@ export function LotRestoreDialog({
   const selectable = useMemo(() => units.filter((unit) => !unit.blocked), [units]);
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(selectable.filter((unit) => unit.withLot).map((unit) => unit.id)));
   const [result, setResult] = useState<{ error: string; issues: RestoreIssue[] } | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Restoring…");
 
   const toggle = (id: string) =>
     setChosen((current) => {

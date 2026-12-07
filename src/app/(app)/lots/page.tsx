@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -21,6 +22,7 @@ import { LotFxConverter, LotFxAmount, LotFxHeader } from "@/components/items/lot
 import type { ActionResult } from "@/components/ui/editable-row";
 import { formatPhoneName } from "@/lib/format-item-name";
 import { EntityLink } from "@/components/ui/entity-link";
+import { FormSaving } from "@/components/ui/saving";
 
 type Props = {
   searchParams?: {
@@ -36,6 +38,7 @@ type Props = {
 };
 
 export default async function LotsPage({ searchParams }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const username = session?.user?.username;
@@ -105,6 +108,7 @@ export default async function LotsPage({ searchParams }: Props) {
 
   async function createLot(formData: FormData) {
     "use server";
+    await requireUser();
 
     const lotNumber = String(formData.get("lotNumber") || "").trim();
     const supplierId = String(formData.get("supplierId") || "");
@@ -130,6 +134,7 @@ export default async function LotsPage({ searchParams }: Props) {
 
   async function toggleBookmark(formData: FormData) {
     "use server";
+    await requireUser();
     const actor = await getServerSession(authOptions);
     const lotId = String(formData.get("lotId") || "");
     if (!actor?.user?.id || !lotId) return;
@@ -141,6 +146,7 @@ export default async function LotsPage({ searchParams }: Props) {
 
   async function deleteLot(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const check = await checkReauth(formData);
     if (!check.ok) return check;
     const result = await softDeleteLot(String(formData.get("id") || ""));
@@ -171,7 +177,7 @@ export default async function LotsPage({ searchParams }: Props) {
         consequences={[
           "The lot disappears from the lot list, dashboard and reports.",
           lot.phones.length ? `Its ${lot.phones.length} unit${lot.phones.length === 1 ? "" : "s"} are archived and leave stock — ${inStock} in stock right now.` : "It has no units.",
-          Number(lot.amountPaid) ? `Supplier payments of ${formatMoney(lot.amountPaid)} stay attached to the deleted lot.` : "No supplier payments are recorded.",
+          Number(lot.amountPaid) ? `Supplier payments${showCost ? ` of ${formatMoney(lot.amountPaid)}` : ""} stay attached to the deleted lot.` : "No supplier payments are recorded.",
           `The lot number ${lot.lotNumber} is freed for reuse.`,
           "It stays in the Recycle Bin for 30 days (restoring brings the units back), then is deleted permanently.",
         ]}
@@ -181,6 +187,7 @@ export default async function LotsPage({ searchParams }: Props) {
 
   async function createSupplierDependency(formData: FormData) {
     "use server";
+    await requireUser();
     const name = String(formData.get("name") || "").trim();
     if (!name) return;
     await prisma.supplier.create({ data: { name, phone: String(formData.get("phone") || "").trim() || null, email: String(formData.get("email") || "").trim() || null } });
@@ -210,6 +217,7 @@ export default async function LotsPage({ searchParams }: Props) {
           </InfoHelp>
         </h2>
         <form action={createLot} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <FormSaving />
           <label className="grid min-w-0 gap-1 text-sm text-slate-700">
             Lot number
             <input name="lotNumber" required placeholder="e.g. LOT-0003" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />

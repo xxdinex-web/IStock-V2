@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -72,6 +73,7 @@ function buildPriceTimeline(units: TimelineUnit[], logs: TimelineLog[]): PricePo
 }
 
 export default async function PhonePriceHistoryPage({ searchParams }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   // Wholesale pricing is gated like cost elsewhere (e.g. the lot register form), so staff
   // only see retail changes.

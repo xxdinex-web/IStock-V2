@@ -31,7 +31,7 @@ export async function softDeleteLot(id: string, options: { cascade?: boolean } =
  * Everything a lot deletion touches, for the confirm popup: what gets deleted and what is
  * deliberately kept. `sold` > 0 means only the cascade delete is possible.
  */
-export async function lotDeleteImpact(id: string) {
+export async function lotDeleteImpact(id: string, showCost = true) {
   const lot = await prisma.lot.findUnique({
     where: { id },
     include: {
@@ -79,7 +79,7 @@ export async function lotDeleteImpact(id: string) {
   const kept: string[] = [];
   if (sales.size) kept.push(`${sales.size} sale${sales.size === 1 ? "" : "s"} with their invoices and payments stay exactly as they are (${list(Array.from(sales.values()))}) — revenue reports don't change.`);
   if (returns.size) kept.push(`${returns.size} return(s) and credit notes stay (${list(Array.from(returns))}).`);
-  if (lot.payments.length) kept.push(`${lot.payments.length} supplier payment(s) (${formatMoney(lot.payments.reduce((sum, payment) => sum + Number(payment.amount), 0))}) stay attached to the deleted lot and come back with it.`);
+  if (lot.payments.length) kept.push(`${lot.payments.length} supplier payment(s)${showCost ? ` (${formatMoney(lot.payments.reduce((sum, payment) => sum + Number(payment.amount), 0))})` : ""} stay attached to the deleted lot and come back with it.`);
   if (expenses) kept.push(`${expenses} expense(s) linked to these units stay in Expenses.`);
   if (accessoryUnits) kept.push(`${accessoryUnits} accessory unit(s) added by this lot (${list(lot.accessoryItems.map((item) => item.accessory.name))}) stay in accessory stock.`);
 

@@ -8,7 +8,7 @@
    self-*, w-*) can still be added alongside. */
 @layer components {
   .btn {
-    @apply inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium leading-none transition-colors
+    @apply inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium leading-none transition active:scale-[0.97]
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-1
       disabled:cursor-not-allowed disabled:opacity-50;
   }
@@ -178,6 +178,17 @@ h3 {
 .dark .skeleton-shimmer::after {
   background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.35), transparent);
 }
+
+/* Sort arrows on table headers (attribute set by table-sorter.tsx). */
+th[data-sort-direction]::after {
+  content: "↕" / "";
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 9px;
+  opacity: 0.35;
+}
+th[data-sort-direction="asc"]::after { content: "▲" / ""; opacity: 1; }
+th[data-sort-direction="desc"]::after { content: "▼" / ""; opacity: 1; }
 
 @keyframes shimmer {
   to {

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
@@ -14,6 +15,7 @@ function invoiceStatusColor(status?: string) {
 }
 
 export default async function CustomerDetailPage({ params }: { params: { id: string } }) {
+  await requireUser();
   const customer = await prisma.customer.findUnique({
     where: { id: params.id },
     include: {

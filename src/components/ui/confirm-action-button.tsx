@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import { Trash2 } from "lucide-react";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { Modal, modalButton } from "@/components/ui/modal";
+import { useSavingTransition } from "@/components/ui/saving";
 
 /** Button → confirm popup → server action; shows the action's error inline if refused. */
 export function ConfirmActionButton({
@@ -31,7 +33,7 @@ export function ConfirmActionButton({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Working…");
 
   function close() {
     setOpen(false);
@@ -48,8 +50,10 @@ export function ConfirmActionButton({
         return;
       }
       close();
-      if (redirectTo) router.push(redirectTo);
-      else router.refresh();
+      if (redirectTo) {
+        startNavigation(redirectTo);
+        router.push(redirectTo);
+      } else router.refresh();
     });
   }
 

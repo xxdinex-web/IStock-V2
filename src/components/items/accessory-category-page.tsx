@@ -2,7 +2,9 @@ import { revalidatePath } from "next/cache";
 import { PageHeader } from "@/components/ui/page-header";
 import { InfoHelp } from "@/components/ui/info-help";
 import { Card } from "@/components/ui/card";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { canViewCost } from "@/lib/rbac";
 import { ListControls } from "@/components/ui/list-controls";
 import { Pagination } from "@/components/ui/pagination";
 import { parsePage, parsePageSize } from "@/lib/pagination";
@@ -11,6 +13,7 @@ import type { ActionResult } from "@/components/ui/editable-row";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { auditChange, diffFields, requireReauthWhen } from "@/lib/entity-guard";
+import { FormSaving } from "@/components/ui/saving";
 
 type SpecField = "connectorType" | "voltage" | "fastCharging";
 
@@ -42,10 +45,10 @@ function normalizeAccessory(item: {
   fastCharging: boolean;
   notes: string | null;
   expenses: { category: string; description: string | null; amount: unknown; expenseDate: Date }[];
-}) {
+}, showCost: boolean) {
   return {
     ...item,
-    purchasePrice: Number(item.purchasePrice),
+    purchasePrice: showCost ? Number(item.purchasePrice) : undefined,
     wholesalePrice: Number(item.wholesalePrice),
     retailPrice: Number(item.retailPrice),
   };
@@ -59,7 +62,9 @@ export async function AccessoryCategoryPage({
   connectorPlaceholder = "Connector type",
   searchParams = {},
 }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
+  const showCost = canViewCost(session?.user?.role);
   const showConnectorType = specFields.includes("connectorType");
   const showVoltage = specFields.includes("voltage");
   const showFastCharging = specFields.includes("fastCharging");
@@ -76,10 +81,10 @@ export async function AccessoryCategoryPage({
     orderBy: { createdAt: "desc" },
   }), prisma.accessory.count({ where })]);
 
-  const expenseRows = await prisma.expense.findMany({
-    where: { accessoryId: { in: accessoryRows.map((item) => item.id) } },
-    orderBy: { expenseDate: "desc" },
-  });
+  // Expenses only feed the cost popup, which staff don't get.
+  const expenseRows = showCost
+    ? await prisma.expense.findMany({ where: { accessoryId: { in: accessoryRows.map((item) => item.id) } }, orderBy: { expenseDate: "desc" } })
+    : [];
   const expensesByAccessory = new Map<string, typeof expenseRows>();
   for (const expense of expenseRows) {
     if (!expense.accessoryId) continue;
@@ -91,12 +96,13 @@ export async function AccessoryCategoryPage({
 
   async function createAccessory(formData: FormData) {
     "use server";
+    const user = await requireUser();
 
     const name = String(formData.get("name") || "").trim();
     const sku = String(formData.get("sku") || "").trim();
     const quantity = Number(formData.get("quantity") || 0);
     const lowStockThreshold = Number(formData.get("lowStockThreshold") || 0);
-    const purchasePrice = Number(formData.get("purchasePrice") || 0);
+    const purchasePrice = canViewCost(user.role) ? Number(formData.get("purchasePrice") || 0) : 0;
     const wholesalePrice = Number(formData.get("wholesalePrice") || 0);
     const retailPrice = Number(formData.get("retailPrice") || 0);
     const connectorType = String(formData.get("connectorType") || "").trim() || null;
@@ -130,6 +136,7 @@ export async function AccessoryCategoryPage({
 
   async function archiveAccessory(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing item." };
     const actor = await getServerSession(authOptions);
@@ -142,6 +149,8 @@ export async function AccessoryCategoryPage({
 
   async function updateAccessory(formData: FormData): Promise<ActionResult> {
     "use server";
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     const name = String(formData.get("name") || "").trim();
     const sku = String(formData.get("sku") || "").trim();
@@ -149,7 +158,8 @@ export async function AccessoryCategoryPage({
     const current = await prisma.accessory.findUnique({ where: { id } });
     if (!current) return { ok: false, error: "Item not found." };
     const prices = {
-      purchasePrice: Number(formData.get("purchasePrice") || 0),
+      // Staff don't see the purchase price, so their saves must leave it alone.
+      purchasePrice: canViewCost(user.role) && formData.has("purchasePrice") ? Number(formData.get("purchasePrice") || 0) : Number(current.purchasePrice),
       wholesalePrice: Number(formData.get("wholesalePrice") || 0),
       retailPrice: Number(formData.get("retailPrice") || 0),
     };
@@ -200,6 +210,7 @@ export async function AccessoryCategoryPage({
           </InfoHelp>
         </h2>
         <form action={createAccessory} className="grid gap-3 md:grid-cols-3 xl:grid-cols-4">
+          <FormSaving />
           <input name="name" placeholder="Name" className="rounded-lg border border-slate-300 bg-white px-3 py-2" required />
           <input name="sku" placeholder="SKU" className="rounded-lg border border-slate-300 bg-white px-3 py-2" required />
           <label className="grid min-w-0 gap-1 text-sm text-slate-700">
@@ -210,10 +221,12 @@ export async function AccessoryCategoryPage({
             Low stock threshold
             <input name="lowStockThreshold" type="number" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" min={0} defaultValue={5} />
           </label>
-          <label className="grid min-w-0 gap-1 text-sm text-slate-700">
-            Purchase price
-            <input name="purchasePrice" type="number" step="0.01" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" min={0} defaultValue={0} />
-          </label>
+          {showCost ? (
+            <label className="grid min-w-0 gap-1 text-sm text-slate-700">
+              Purchase price
+              <input name="purchasePrice" type="number" step="0.01" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" min={0} defaultValue={0} />
+            </label>
+          ) : null}
           <label className="grid min-w-0 gap-1 text-sm text-slate-700">
             Wholesale price
             <input name="wholesalePrice" type="number" step="0.01" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" min={0} defaultValue={0} />
@@ -245,7 +258,7 @@ export async function AccessoryCategoryPage({
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {accessories.map((item) => (
             <Card key={item.id}>
-              <AccessoryGridCard item={normalizeAccessory(item)} updateAction={updateAccessory} archiveAction={archiveAccessory} username={session?.user?.username} />
+              <AccessoryGridCard item={normalizeAccessory(item, showCost)} updateAction={updateAccessory} archiveAction={archiveAccessory} username={session?.user?.username} />
             </Card>
           ))}
         </div>
@@ -261,7 +274,7 @@ export async function AccessoryCategoryPage({
                 <th className="px-2 py-2">Quantity</th>
                 <th className="px-2 py-2">Sold</th>
                 <th className="px-2 py-2">Low Stock Threshold</th>
-                <th className="px-2 py-2">Purchase Price</th>
+                {showCost ? <th className="px-2 py-2">Purchase Price</th> : null}
                 <th className="px-2 py-2">Wholesale Price</th>
                 <th className="px-2 py-2">Retail Price</th>
                   <th className="px-2 py-2">Actions</th>
@@ -269,11 +282,11 @@ export async function AccessoryCategoryPage({
             </thead>
             <tbody>
               {accessories.map((item) => (
-                <AccessoryTableRow key={item.id} item={normalizeAccessory(item)} updateAction={updateAccessory} archiveAction={archiveAccessory} username={session?.user?.username} />
+                <AccessoryTableRow key={item.id} item={normalizeAccessory(item, showCost)} updateAction={updateAccessory} archiveAction={archiveAccessory} username={session?.user?.username} />
               ))}
               {!accessories.length ? (
                 <tr>
-                    <td className="px-2 py-5 text-slate-600" colSpan={10}>
+                    <td className="px-2 py-5 text-slate-600" colSpan={showCost ? 10 : 9}>
                     No accessories in this category yet.
                   </td>
                 </tr>

@@ -221,6 +221,20 @@ export const TUTORIALS: Tutorial[] = [
     ],
   },
   {
+    id: "moneySent",
+    title: "Money Sent",
+    path: "/money-sent",
+    summary: "Money paid out in Sri Lanka (LKR) against yen, dollars or other currency received abroad.",
+    steps: [
+      { title: "Record a transfer", body: "Pick the currency, type the foreign amount, then the LKR you sent. Or type the rate and the LKR is worked out for you. Add the recipient, bank account and reference if you want to find it later." },
+      { title: "Attach the slips", body: "Add photos or PDFs of the bank slips (up to 10 per transfer). You can add or remove slips later with the Slips button in the list." },
+      { title: "Filter", body: "Choose dates, a currency or a search word. The totals, charts, rates and list all follow the same filter." },
+      { title: "Read the rates", body: "The rate is LKR sent ÷ foreign amount. Volatility is how much that rate typically moves from one transfer day to the next: 0.5% is calm, several percent means the rate is jumping." },
+      { title: "Fix a mistake", body: "Edit changes a transfer (amounts, currency and date need your password). Deleted transfers stay in the Recycle Bin for 30 days." },
+    ],
+    tips: ["Money sent is a currency exchange, not an expense, so it doesn't change profit in Reports."],
+  },
+  {
     id: "taxPayments",
     title: "Tax Payments",
     path: "/tax-payments",
@@ -312,6 +326,7 @@ const ROUTES: [RegExp, string][] = [
   [/^\/customers/, "customers"],
   [/^\/suppliers/, "suppliers"],
   [/^\/expenses/, "expenses"],
+  [/^\/money-sent/, "moneySent"],
   [/^\/tax-payments/, "taxPayments"],
   [/^\/reports/, "reports"],
   [/^\/recycle-bin/, "recycleBin"],

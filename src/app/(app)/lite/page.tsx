@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { getServerSession } from "next-auth";
-import { AlertTriangle, BarChart3, FileText, LayoutDashboard, Package, PackagePlus, Receipt, RotateCcw, ShoppingCart, Star, Truck, Users, Wallet } from "lucide-react";
+import { AlertTriangle, BarChart3, FileText, LayoutDashboard, Package, PackagePlus, Receipt, RotateCcw, Send, ShoppingCart, Star, Truck, Users, Wallet } from "lucide-react";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatMoney } from "@/lib/currency";
 
 /** Lite home: today's numbers, big shortcuts for daily jobs, and the latest sales. */
 export default async function LiteHomePage() {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
@@ -42,6 +44,7 @@ export default async function LiteHomePage() {
     { href: "/returns", label: "Returns", hint: "Take an item back", icon: RotateCcw },
     { href: "/suppliers", label: "Suppliers", hint: "Lots, owed & stats", icon: Truck },
     { href: "/expenses", label: "Expenses", hint: "Record & see stats", icon: Receipt },
+    { href: "/money-sent", label: "Money sent", hint: "LKR sent & slips", icon: Send },
     { href: "/dashboard", label: "Full dashboard", hint: "Charts, lots, owed", icon: LayoutDashboard },
     { href: "/reports", label: "Reports", hint: "Profit & breakdowns", icon: BarChart3 },
   ];

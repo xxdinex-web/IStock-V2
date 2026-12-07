@@ -7,6 +7,7 @@ import type { QuickAdd } from "@/components/ui/searchable-select";
 import { ImeiConflictNotice, type ImeiOwner } from "@/components/items/imei-conflict-notice";
 import { FxAmountField } from "@/components/ui/fx-amount-field";
 import { formatMoney } from "@/lib/currency";
+import { FormSaving } from "@/components/ui/saving";
 
 
 const GRADES = ["A", "B", "C"] as const;
@@ -137,6 +138,7 @@ export function LotRegisterForm({ variants, imeiOwners, showCost, allowGrading, 
 
   return (
     <form action={action} className="grid gap-3">
+      <FormSaving />
       <input type="hidden" name="batchItems" value={JSON.stringify(batch)} />
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <label className="grid min-w-0 gap-1 text-sm text-slate-700">

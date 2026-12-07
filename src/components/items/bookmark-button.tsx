@@ -1,7 +1,10 @@
+import { FormSaving } from "@/components/ui/saving";
+
 /** Server-rendered ★ toggle for a lot; posts to the given server action (works without JS). */
 export function BookmarkButton({ lotId, bookmarked, action, withLabel }: { lotId: string; bookmarked: boolean; action: (formData: FormData) => Promise<void>; withLabel?: boolean }) {
   return (
     <form action={action} className="inline">
+      <FormSaving />
       <input type="hidden" name="lotId" value={lotId} />
       <button
         type="submit"

@@ -7,7 +7,7 @@ declare module "next-auth" {
       role: "admin" | "manager" | "staff";
       username: string;
     } & DefaultSession["user"];
-    error?: "RefreshTokenExpired";
+    error?: "RefreshTokenExpired" | "AccountDisabled";
   }
 }
 

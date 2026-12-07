@@ -11,6 +11,7 @@ import { CostRow } from "@/components/ui/cost-breakdown-modal";
 import { ReauthFields } from "@/components/ui/reauth-fields";
 import { useEditableRow, type ActionResult } from "@/components/ui/editable-row";
 import { EntityLink } from "@/components/ui/entity-link";
+import { FormSaving } from "@/components/ui/saving";
 
 type PhoneRow = {
   id: string;
@@ -271,6 +272,7 @@ export function PhoneCostEditor({ phone, showCost, canGrade, requireReauth, user
             </button>
           ) : null}
           <form action={archiveAction}>
+            <FormSaving label="Deleting…" />
             <input type="hidden" name="id" value={phone.id} />
             <button className="btn btn-xs btn-danger">Archive</button>
           </form>

@@ -6,6 +6,7 @@ import { SearchableSelect, type QuickAdd } from "@/components/ui/searchable-sele
 import { CartBuilder, repriceLines, type CartLine, type CartItemOption } from "@/components/ui/cart-builder";
 import { SaleTypeToggle } from "@/components/ui/sale-type-toggle";
 import { formatMoney } from "@/lib/currency";
+import { FormSaving } from "@/components/ui/saving";
 
 type Option = { value: string; label: string };
 
@@ -92,6 +93,7 @@ export function SaleForm({ customers, customerQuickAdd, items, action }: Props) 
       }}
       className="grid gap-4 lg:grid-cols-[1fr_280px]"
     >
+      <FormSaving />
       <div className="grid content-start gap-3">
         {lastSubmitted && !lines.length ? (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">

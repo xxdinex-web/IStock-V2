@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ifMoneyTables } from "@/lib/money-transfer-data";
 
 /** How long a soft-deleted record is kept before it's permanently removed. */
 export const SOFT_DELETE_RETENTION_DAYS = 30;
@@ -57,6 +58,9 @@ export async function purgeExpiredSoftDeletes(now = new Date()): Promise<PurgeCo
   await purgeRows("lotPayments", ids(await prisma.lotPayment.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT })), (id) => prisma.lotPayment.delete({ where: { id } }), counts);
 
   await purgeRows("suppliers", ids(await prisma.supplier.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT })), (id) => prisma.supplier.delete({ where: { id } }), counts);
+
+  // Last, so a database without these tables yet still purges everything above.
+  await purgeRows("moneyTransfers", ids(await ifMoneyTables(prisma.moneyTransfer.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneyTransfer.delete({ where: { id } }), counts);
 
   return counts;
 }

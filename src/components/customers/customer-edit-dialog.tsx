@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { UserRound } from "lucide-react";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
+import { useSavingTransition } from "@/components/ui/saving";
 
 type Customer = { id: string; name: string; phone: string | null; email: string | null; address: string | null };
 
@@ -12,7 +13,7 @@ export function CustomerEditDialog({ customer, action, buttonClassName }: { cust
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
   const formId = `customer-edit-${customer.id}`;
 
   function close() {

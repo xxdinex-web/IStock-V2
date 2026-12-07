@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -29,10 +30,12 @@ import { GradeBadge, PriceMissing, SpecChips, StatusPill } from "@/components/ui
 import { Boxes, LineChart, Plus, Search, Smartphone, Wallet } from "lucide-react";
 import { EntityLink } from "@/components/ui/entity-link";
 import { withErrorLog } from "@/lib/error-log";
+import { FormSaving } from "@/components/ui/saving";
 
 type Props = { searchParams: { search?: string; filter?: string; view?: "list" | "grid"; page?: string; pageSize?: string; options?: "all" | "stock"; model?: string } };
 
 export default async function PhonesPage({ searchParams }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const search = searchParams.search?.trim() || "";
@@ -52,6 +55,7 @@ export default async function PhonesPage({ searchParams }: Props) {
         variants: {
           where: { deletedAt: null },
           orderBy: { variantName: "asc" },
+          omit: { defaultTagCost: true, defaultBatteryCost: true }, // these rows go to the browser, for staff too
           include: {
             _count: {
               select: {
@@ -107,6 +111,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function createModel(formData: FormData) {
     "use server";
+    await requireUser();
 
     const brand = String(formData.get("brand") || "").trim();
     const modelName = String(formData.get("modelName") || "").trim();
@@ -129,6 +134,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function updateModel(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
 
     const id = String(formData.get("id") || "");
     const brand = String(formData.get("brand") || "").trim();
@@ -147,6 +153,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function createVariant(formData: FormData) {
     "use server";
+    await requireUser();
 
     const phoneModelId = String(formData.get("phoneModelId") || "");
     const variantName = String(formData.get("variantName") || "").trim();
@@ -169,6 +176,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function createVariantFromPicker(formData: FormData): Promise<CreateVariantResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const phoneModelId = String(formData.get("phoneModelId") || "");
     if (!phoneModelId) return { ok: false, error: "Select a model." };
     const text = (key: string) => String(formData.get(key) || "").trim() || null;
@@ -191,16 +199,19 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function deleteModel(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     return softDeletePhoneModel(String(formData.get("id") || ""));
   }
 
   async function deleteVariant(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     return deletePhoneVariant(String(formData.get("id") || ""));
   }
 
   async function createPhoneUnit(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("items/phones: createPhoneUnit", formData, async () => {
       const phoneVariantId = String(formData.get("phoneVariantId") || "");
       const lotId = String(formData.get("lotId") || "");
@@ -238,6 +249,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function createLotDependency(formData: FormData) {
     "use server";
+    await requireUser();
     const lotNumber = String(formData.get("lotNumber") || "").trim();
     const supplierId = String(formData.get("supplierId") || "");
     if (!lotNumber || !supplierId) return;
@@ -247,6 +259,7 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function editUnit(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const actor = await getServerSession(authOptions);
     const result = await editPhoneUnit(formData, {
       userId: actor?.user?.id,
@@ -284,11 +297,13 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function checkImei(imei: string, phoneId: string) {
     "use server";
+    await requireUser();
     return findImeiOwner(imei, phoneId);
   }
 
   async function archivePhone(formData: FormData) {
     "use server";
+    await requireUser();
     const id = String(formData.get("id") || "");
     if (!id) return;
     await prisma.phone.update({ where: { id }, data: { deletedAt: new Date() } });
@@ -409,6 +424,7 @@ export default async function PhonesPage({ searchParams }: Props) {
               description: "Register one physical phone by IMEI against a variant and a lot.",
               content: (
                 <form action={createPhoneUnit} className="grid gap-3 sm:grid-cols-2">
+                  <FormSaving />
             <input name="imei" required placeholder="IMEI" className={inputClass} />
             <VariantPickerField
               name="phoneVariantId"
@@ -457,6 +473,7 @@ export default async function PhonesPage({ searchParams }: Props) {
               description: "A configuration of a model: storage, RAM and color (all optional). Leave the name blank and it's built from them, e.g. \"128GB · Red\".",
               content: (
                 <form action={createVariant} className="grid gap-2">
+                  <FormSaving />
             <SearchableSelect
               name="phoneModelId"
               required
@@ -491,6 +508,7 @@ export default async function PhonesPage({ searchParams }: Props) {
               description: "The phone family (brand + model name). Its low-stock threshold and warranty apply to every variant under it.",
               content: (
                 <form action={createModel} className="grid gap-2">
+                  <FormSaving />
             <input name="brand" required placeholder="Brand" className={inputClass} />
             <input name="modelName" required placeholder="Model name" className={inputClass} />
             <div className="grid grid-cols-2 gap-2">
@@ -589,6 +607,7 @@ export default async function PhonesPage({ searchParams }: Props) {
                   <NoModalDiv className="mt-3 flex flex-wrap gap-2">
                     <UnitEditButton unit={editableUnit(phone)} />
                     <form action={archivePhone}>
+                      <FormSaving label="Deleting…" />
                       <input type="hidden" name="id" value={phone.id} />
                       <button className="btn btn-xs btn-danger">Archive</button>
                     </form>
@@ -680,7 +699,7 @@ export default async function PhonesPage({ searchParams }: Props) {
                     <NoModalCell className="px-2 py-2">
                       <div className="flex flex-wrap gap-1.5">
                         <UnitEditButton unit={editableUnit(phone)} />
-                        <form action={archivePhone}><input type="hidden" name="id" value={phone.id} /><button className="btn btn-xs btn-danger">Archive</button></form>
+                        <form action={archivePhone}><FormSaving label="Deleting…" /><input type="hidden" name="id" value={phone.id} /><button className="btn btn-xs btn-danger">Archive</button></form>
                       </div>
                     </NoModalCell>
                   </>

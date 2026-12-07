@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import { LayoutDashboard, Smartphone, X } from "lucide-react";
 
 const COOKIE = "istockpro-mode";
@@ -19,7 +20,9 @@ export function ModeSwitch({ mode, className }: { mode: "full" | "lite"; classNa
       type="button"
       onClick={() => {
         setMode(next);
-        router.push(next === "lite" ? "/lite" : "/dashboard");
+        const home = next === "lite" ? "/lite" : "/dashboard";
+        startNavigation(home);
+        router.push(home);
         router.refresh();
       }}
       className={className ?? "btn btn-sm btn-secondary w-full"}
@@ -61,6 +64,7 @@ export function LiteSuggestion() {
         onClick={() => {
           dismiss();
           setMode("lite");
+          startNavigation("/lite");
           router.push("/lite");
           router.refresh();
         }}

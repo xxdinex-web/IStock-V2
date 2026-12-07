@@ -5,6 +5,7 @@ import { SearchableSelect, type QuickAdd } from "@/components/ui/searchable-sele
 import { CartBuilder, repriceLines, type CartLine, type CartItemOption } from "@/components/ui/cart-builder";
 import { SaleTypeToggle } from "@/components/ui/sale-type-toggle";
 import { formatMoney } from "@/lib/currency";
+import { FormSaving } from "@/components/ui/saving";
 
 type Option = { value: string; label: string };
 type Props = {
@@ -28,6 +29,7 @@ export function QuotationForm({ customers, customerQuickAdd, items, action }: Pr
 
   return (
     <form action={action} className="grid gap-4 lg:grid-cols-[1fr_280px]">
+      <FormSaving />
       <div className="grid content-start gap-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <SearchableSelect name="customerId" placeholder="Walk-in customer" options={customers} quickAdd={customerQuickAdd} />

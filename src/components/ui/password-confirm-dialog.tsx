@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import { ShieldAlert } from "lucide-react";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
+import { useSavingTransition } from "@/components/ui/saving";
 
 type Props = {
   /** Text on the trigger button, e.g. "Delete". */
@@ -30,7 +32,7 @@ export function PasswordConfirmDialog({ label, title, message, username, fields,
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Working…");
   const formId = `confirm-${Object.values(fields).join("-")}`;
 
   function close() {
@@ -48,8 +50,10 @@ export function PasswordConfirmDialog({ label, title, message, username, fields,
         return;
       }
       close();
-      if (redirectTo) router.push(redirectTo);
-      else router.refresh();
+      if (redirectTo) {
+        startNavigation(redirectTo);
+        router.push(redirectTo);
+      } else router.refresh();
     });
   }
 

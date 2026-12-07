@@ -1,4 +1,5 @@
 import { revalidatePath } from "next/cache";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
@@ -18,6 +19,7 @@ import type { ActionResult } from "@/components/ui/editable-row";
 import { RETURN_DELETE_INCLUDE, deleteReturn, returnDeleteImpact } from "@/lib/return-delete";
 
 export default async function ReturnsPage({ searchParams }: { searchParams: { search?: string; view?: "list" | "grid"; page?: string; pageSize?: string } }) {
+  await requireUser();
   const search = searchParams.search?.trim() || "";
   const view = searchParams.view === "grid" ? "grid" : "list";
   const page = parsePage(searchParams.page);
@@ -36,6 +38,7 @@ export default async function ReturnsPage({ searchParams }: { searchParams: { se
 
   async function createReturn(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("returns: createReturn", formData, async () => {
       const saleId = String(formData.get("saleId") || "");
       const saleItemId = String(formData.get("saleItemId") || "") || null;
@@ -137,9 +140,8 @@ export default async function ReturnsPage({ searchParams }: { searchParams: { se
 
   async function createSaleDependency(formData: FormData) {
     "use server";
+    const user = await requireUser();
     const subtotal = Number(formData.get("subtotal") || 0);
-    const user = await prisma.user.findFirst({ where: { isActive: true }, orderBy: { createdAt: "asc" } });
-    if (!user) return;
     const now = Date.now();
     const sale = await prisma.sale.create({ data: { saleNumber: `SAL-${now}`, subtotal, totalAmount: subtotal, createdById: user.id } });
     await prisma.invoice.create({ data: { saleId: sale.id, invoiceNumber: `INV-${now}`, totalAmount: subtotal, status: "Unpaid" } });

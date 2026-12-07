@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import toast from "react-hot-toast";
 import { AlertTriangle, Ban, PackageCheck, PackageX, Trash2 } from "lucide-react";
 import { Modal, modalButton } from "@/components/ui/modal";
@@ -9,6 +10,7 @@ import { PasswordFields } from "@/components/ui/entity-editor";
 import { formatMoney } from "@/lib/currency";
 import type { ActionResult } from "@/components/ui/editable-row";
 import type { LineChoice, SaleDeleteLine } from "@/lib/sale-delete";
+import { useSavingTransition } from "@/components/ui/saving";
 
 /**
  * "Delete sale": lists the consequences, lets you choose per item whether it goes back into
@@ -39,7 +41,7 @@ export function SaleDeleteDialog({
   const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<Record<string, LineChoice>>(() => Object.fromEntries(lines.map((line) => [line.id, "restock" as LineChoice])));
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Deleting…");
 
   useEffect(() => {
     if (autoOpen) setOpen(true);
@@ -62,6 +64,7 @@ export function SaleDeleteDialog({
       }
       toast.success(`Sale ${saleNumber} deleted`);
       setOpen(false);
+      startNavigation(redirectTo);
       router.push(redirectTo);
       router.refresh();
     });

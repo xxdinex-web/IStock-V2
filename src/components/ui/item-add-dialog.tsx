@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ExternalLink, MessageSquare, Minus, Pencil, Plus } from "lucide-react";
 import { modalField } from "@/components/ui/modal";
@@ -8,6 +8,7 @@ import type { PriceEditResult } from "@/lib/item-price-actions";
 import { CommentList } from "@/components/items/item-comments";
 import { formatMoney } from "@/lib/currency";
 import { Modal, modalButton } from "@/components/ui/modal";
+import { useSavingTransition } from "@/components/ui/saving";
 
 type Props = {
   name: string;
@@ -60,7 +61,7 @@ export function ItemAddDialog({ name, details, retailPrice, wholesalePrice, cost
   const [draft, setDraft] = useState({ retail: String(retailPrice || ""), wholesale: String(wholesalePrice || ""), notes: notes ?? "" });
   const [creds, setCreds] = useState({ username: "", password: "" });
   const [saveError, setSaveError] = useState<{ message: string; field?: string } | null>(null);
-  const [saving, startSaving] = useTransition();
+  const [saving, startSaving] = useSavingTransition();
 
   // Same rules as the server (item-price-actions), shown while typing.
   const retailValue = Number(draft.retail);

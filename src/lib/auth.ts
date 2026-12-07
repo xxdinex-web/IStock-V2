@@ -21,6 +21,26 @@ export async function verifyCredentials(username: string, password: string) {
   return { id: user.id, name: user.name, email: user.email, role: user.role, username: user.username };
 }
 
+const ACCOUNT_CACHE_MS = 10_000;
+type Account = { isActive: boolean; role: "admin" | "manager" | "staff" } | null;
+const accounts = new Map<string, { at: number; account: Promise<Account> }>();
+
+/**
+ * The account's current status and role. One page load asks several times, so the answer is kept
+ * for a few seconds: disabling someone or changing their role takes effect within ACCOUNT_CACHE_MS.
+ */
+function currentAccount(id: string): Promise<Account> {
+  const now = Date.now();
+  const known = accounts.get(id);
+  if (known && now - known.at < ACCOUNT_CACHE_MS) return known.account;
+  const account = prisma.user.findUnique({ where: { id }, select: { isActive: true, role: true } });
+  const entry = { at: now, account: Promise.resolve(account) };
+  if (accounts.size > 500) accounts.clear();
+  accounts.set(id, entry);
+  entry.account.catch(() => accounts.delete(id)); // a failed lookup must be retried, not remembered
+  return entry.account;
+}
+
 export const authOptions: NextAuthOptions = {
   session: {
     strategy: "jwt",
@@ -96,14 +116,18 @@ export const authOptions: NextAuthOptions = {
       }
       return token;
     },
-    session({ session, token }) {
+    // An expired login or a disabled account gets a session with no user, so every
+    // `session?.user` check refuses it. The role comes from the database, not the token, so a role
+    // change also applies to people who are already logged in.
+    async session({ session, token }) {
+      const account = token.error || !token.sub ? null : await currentAccount(token.sub);
+      if (!account?.isActive) {
+        return { expires: session.expires, error: token.error ?? "AccountDisabled" } as typeof session;
+      }
       if (session.user) {
         session.user.id = token.sub ?? "";
-        session.user.role = (token.role as "admin" | "manager" | "staff") ?? "staff";
+        session.user.role = account.role;
         session.user.username = (token.username as string | undefined) ?? "";
-      }
-      if (token.error) {
-        session.error = token.error;
       }
       return session;
     },

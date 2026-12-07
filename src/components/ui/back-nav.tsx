@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ChevronDown } from "lucide-react";
+import { startNavigation } from "@/lib/navigation-store";
 
 /**
  * "← Back to <previous page>" plus a short list of the pages visited before it, so you can
@@ -99,6 +100,7 @@ export function BackNav() {
 
   function goTo(index: number) {
     goingBackTo.current = index;
+    startNavigation(trail[index].url);
     router.push(trail[index].url);
   }
 

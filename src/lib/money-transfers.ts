@@ -1,0 +1,230 @@
+// Money sent in Sri Lanka: rules and calculations. Pure (no database, no imports), so the page,
+// the dashboard, the form in the browser and the tests all share it. Days are "YYYY-MM-DD".
+
+export const CURRENCIES = [
+  { code: "JPY", name: "Japanese yen" },
+  { code: "USD", name: "US dollar" },
+  { code: "EUR", name: "Euro" },
+  { code: "GBP", name: "British pound" },
+  { code: "AUD", name: "Australian dollar" },
+  { code: "AED", name: "UAE dirham" },
+  { code: "CAD", name: "Canadian dollar" },
+  { code: "CNY", name: "Chinese yuan" },
+  { code: "INR", name: "Indian rupee" },
+  { code: "KRW", name: "South Korean won" },
+  { code: "KWD", name: "Kuwaiti dinar" },
+  { code: "MYR", name: "Malaysian ringgit" },
+  { code: "NZD", name: "New Zealand dollar" },
+  { code: "QAR", name: "Qatari riyal" },
+  { code: "SAR", name: "Saudi riyal" },
+  { code: "SGD", name: "Singapore dollar" },
+  { code: "THB", name: "Thai baht" },
+] as const;
+
+export const isCurrency = (code: string | undefined | null): code is string => CURRENCIES.some((currency) => currency.code === code);
+
+/** The first five currencies own a chart color whatever is filtered; the rest share "Other". */
+export const CHART_CURRENCIES: string[] = CURRENCIES.slice(0, 5).map((currency) => currency.code);
+
+export type TransferRow = { day: string; currency: string; foreignAmount: number; lkrAmount: number };
+
+// ---- Days -------------------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+const toTime = (day: string) => Date.parse(`${day}T00:00:00Z`);
+const fromTime = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+export function isDay(value: string | undefined | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = toTime(value);
+  return Number.isFinite(time) && fromTime(time) === value;
+}
+
+/** Today in Sri Lanka, wherever the server runs (its own clock is usually UTC). */
+export function sriLankaToday(now = new Date()): string {
+  return fromTime(now.getTime() + 5.5 * 60 * 60 * 1000);
+}
+
+export const addDays = (day: string, days: number) => fromTime(toTime(day) + days * DAY_MS);
+export const daysBetween = (from: string, to: string) => Math.round((toTime(to) - toTime(from)) / DAY_MS);
+
+/** Same day of an earlier month, clamped to that month's last day (31 Mar - 1 → 28 Feb). */
+export function addMonths(day: string, months: number): string {
+  const [year, month, date] = day.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month - 1 + months + 1, 0)).getUTCDate();
+  return fromTime(Date.UTC(year, month - 1 + months, Math.min(date, lastDay)));
+}
+
+/** Prisma range covering whole days, both ends included. */
+export const dayRange = (from: string, to: string) => ({ gte: new Date(toTime(from)), lt: new Date(toTime(to) + DAY_MS) });
+
+/** From/To of the page filter. Default: the last 90 days. Swapped dates are put in order. */
+export function resolveRange(from: string | undefined, to: string | undefined, today: string): { from: string; to: string } {
+  const end = isDay(to) ? to : isDay(from) && from > today ? from : today;
+  const start = isDay(from) ? from : addDays(end, -89);
+  return start <= end ? { from: start, to: end } : { from: end, to: start };
+}
+
+// ---- Form input -------------------------------------------------------------------------------
+
+const MAX_AMOUNT = 1_000_000_000_000;
+
+export type TransferInput = {
+  sentDate: string;
+  currency: string;
+  foreignAmount: number;
+  lkrAmount: number;
+  recipientName: string | null;
+  recipientAccount: string | null;
+  reference: string | null;
+  note: string | null;
+};
+
+export function parseTransferInput(read: (name: string) => unknown, today: string): { ok: true; data: TransferInput } | { ok: false; error: string } {
+  const text = (name: string) => String(read(name) ?? "").trim();
+  const data: TransferInput = {
+    sentDate: text("sentDate"),
+    currency: text("currency"),
+    foreignAmount: Number(text("foreignAmount")),
+    lkrAmount: Number(text("lkrAmount")),
+    recipientName: text("recipientName").slice(0, 200) || null,
+    recipientAccount: text("recipientAccount").slice(0, 200) || null,
+    reference: text("reference").slice(0, 200) || null,
+    note: text("note").slice(0, 2000) || null,
+  };
+  if (!isDay(data.sentDate)) return { ok: false, error: "Enter the date the money was sent." };
+  if (data.sentDate > today) return { ok: false, error: "The sent date can't be in the future." };
+  if (!isCurrency(data.currency)) return { ok: false, error: "Choose a currency." };
+  if (!(data.foreignAmount >= 0.01) || data.foreignAmount > MAX_AMOUNT) return { ok: false, error: `Enter the ${data.currency} amount (greater than zero).` };
+  if (!(data.lkrAmount >= 0.01) || data.lkrAmount > MAX_AMOUNT) return { ok: false, error: "Enter the amount sent in LKR (greater than zero)." };
+  return { ok: true, data };
+}
+
+// ---- Slips ------------------------------------------------------------------------------------
+
+export const SLIP_FOLDER = "money-transfers";
+export const MAX_SLIPS = 10;
+export const MAX_SLIP_BYTES = 15 * 1024 * 1024;
+/** Hosting rejects requests over ~4.5 MB, so only smaller files can go through the app server. */
+export const DIRECT_SLIP_BYTES = 4 * 1024 * 1024;
+
+const SLIP_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  pdf: "application/pdf",
+};
+export const SLIP_ACCEPT = Object.keys(SLIP_TYPES).map((extension) => `.${extension}`).join(",");
+
+/** Decided by extension, never by what the browser claims, so a slip can't be stored as a web page. */
+export const slipContentType = (fileName: string): string | null => SLIP_TYPES[fileName.toLowerCase().split(".").pop() ?? ""] ?? null;
+
+export function slipError(fileName: string, size: number): string | null {
+  if (!slipContentType(fileName)) return `${fileName}: only images and PDF files can be attached.`;
+  if (!(size > 0)) return `${fileName} is empty.`;
+  if (size > MAX_SLIP_BYTES) return `${fileName} is larger than 15 MB.`;
+  return null;
+}
+
+/** True only for keys this feature created itself — never another record's file. */
+export const isSlipKey = (key: string) => new RegExp(`^${SLIP_FOLDER}/[0-9a-f-]{36}-[a-zA-Z0-9._-]+$`).test(key) && slipContentType(key) !== null;
+
+// ---- Charts and statistics ----------------------------------------------------------------------
+
+const DAY_LABEL = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const MONTH_LABEL = new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
+export const dayLabel = (day: string) => DAY_LABEL.format(new Date(toTime(day)));
+
+export type SentBucket = { key: string; label: string; total: number; count: number; [currency: string]: number | string };
+
+/** LKR sent per day (up to 31 days), week (up to ~6 months) or month, including empty periods. */
+export function bucketSent(rows: TransferRow[], from: string, to: string): { unit: "day" | "week" | "month"; buckets: SentBucket[] } {
+  const span = daysBetween(from, to) + 1;
+  const unit = span <= 31 ? "day" : span <= 184 ? "week" : "month";
+  const keyOf = (day: string) => (unit === "month" ? day.slice(0, 7) : unit === "week" ? addDays(from, Math.floor(daysBetween(from, day) / 7) * 7) : day);
+  const buckets = new Map<string, SentBucket>();
+  for (let day = unit === "month" ? `${from.slice(0, 7)}-01` : from; day <= to; day = unit === "month" ? addMonths(day, 1) : addDays(day, unit === "week" ? 7 : 1)) {
+    const label = unit === "month" ? MONTH_LABEL.format(new Date(toTime(day))) : unit === "week" ? `${dayLabel(day)} – ${dayLabel(addDays(day, 6) < to ? addDays(day, 6) : to)}` : dayLabel(day);
+    buckets.set(keyOf(day), { key: keyOf(day), label, total: 0, count: 0 });
+  }
+  for (const row of rows) {
+    const bucket = buckets.get(keyOf(row.day));
+    if (!bucket) continue;
+    const series = CHART_CURRENCIES.includes(row.currency) ? row.currency : "Other";
+    bucket[series] = Number(bucket[series] ?? 0) + row.lkrAmount;
+    bucket.total += row.lkrAmount;
+    bucket.count += 1;
+  }
+  return { unit, buckets: Array.from(buckets.values()) };
+}
+
+export type RatePoint = { day: string; label: string; rate: number };
+export type CurrencyStats = {
+  currency: string;
+  count: number;
+  foreignTotal: number;
+  lkrTotal: number;
+  /** LKR per 1 unit, weighted by amount (total LKR ÷ total foreign). */
+  averageRate: number;
+  latestRate: number;
+  lowRate: number;
+  highRate: number;
+  /** First → latest day, in percent. Null with a single day. */
+  changePct: number | null;
+  /** Typical (standard deviation) move between one transfer day and the next, in percent. Null under 3 days. */
+  volatilityPct: number | null;
+  points: RatePoint[];
+};
+
+/** Rate history and volatility per currency, biggest LKR total first. */
+export function currencyStats(rows: TransferRow[]): CurrencyStats[] {
+  const byCurrency = new Map<string, Map<string, { foreign: number; lkr: number; count: number }>>();
+  for (const row of rows) {
+    if (!(row.foreignAmount > 0)) continue;
+    const days = byCurrency.get(row.currency) ?? new Map<string, { foreign: number; lkr: number; count: number }>();
+    const entry = days.get(row.day) ?? { foreign: 0, lkr: 0, count: 0 };
+    entry.foreign += row.foreignAmount;
+    entry.lkr += row.lkrAmount;
+    entry.count += 1;
+    days.set(row.day, entry);
+    byCurrency.set(row.currency, days);
+  }
+  return Array.from(byCurrency.entries())
+    .map(([currency, days]) => {
+      // One rate per day, so several transfers on one day don't look like market movement.
+      const points = Array.from(days.entries())
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([day, entry]) => ({ day, label: dayLabel(day), rate: entry.lkr / entry.foreign }));
+      const totals = Array.from(days.values()).reduce((sum, entry) => ({ foreign: sum.foreign + entry.foreign, lkr: sum.lkr + entry.lkr, count: sum.count + entry.count }), { foreign: 0, lkr: 0, count: 0 });
+      const rates = points.map((point) => point.rate);
+      const moves = rates.slice(1).map((rate, index) => (rate / rates[index] - 1) * 100);
+      const mean = moves.reduce((sum, move) => sum + move, 0) / (moves.length || 1);
+      const volatilityPct = moves.length >= 2 ? Math.sqrt(moves.reduce((sum, move) => sum + (move - mean) ** 2, 0) / (moves.length - 1)) : null;
+      return {
+        currency,
+        count: totals.count,
+        foreignTotal: totals.foreign,
+        lkrTotal: totals.lkr,
+        averageRate: totals.lkr / totals.foreign,
+        latestRate: rates[rates.length - 1],
+        lowRate: rates.reduce((low, rate) => Math.min(low, rate), Infinity),
+        highRate: rates.reduce((high, rate) => Math.max(high, rate), 0),
+        changePct: rates.length > 1 ? (rates[rates.length - 1] / rates[0] - 1) * 100 : null,
+        volatilityPct,
+        points,
+      };
+    })
+    .sort((a, b) => b.lkrTotal - a.lkrTotal);
+}
+
+export function formatForeign(amount: number, currency: string): string {
+  const whole = currency === "JPY" || currency === "KRW";
+  return `${currency} ${amount.toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Small rates (yen ≈ 2) need more decimals than big ones (dollar ≈ 300). */
+export const formatRate = (rate: number) => rate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: rate < 20 ? 4 : 2 });

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, Search } from "lucide-react";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
 import { SpecChips } from "@/components/ui/spec-chips";
+import { startNavigation } from "@/lib/navigation-store";
 
 export type PriceHistoryModel = {
   id: string;
@@ -49,7 +50,9 @@ export function PriceHistoryPicker({ models, value, label }: { models: PriceHist
     else params.delete("sel");
     params.delete("page");
     setOpen(false);
-    router.push(`${pathname}${params.toString() ? `?${params}` : ""}`);
+    const url = `${pathname}${params.toString() ? `?${params}` : ""}`;
+    startNavigation(url);
+    router.push(url);
   }
 
   return (

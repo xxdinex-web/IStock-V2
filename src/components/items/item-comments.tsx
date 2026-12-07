@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState } from "react";
 import { Lock, MessageSquare, Trash2 } from "lucide-react";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
 import type { CommentEntity, ItemCommentRow } from "@/lib/item-comments";
 import { addCommentAction, deleteCommentAction, listCommentsAction, type ViewerComment } from "@/lib/item-comment-actions";
+import { useSavingTransition } from "@/components/ui/saving";
 
 function timeAgo(iso: string) {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -48,7 +49,7 @@ export function ItemComments({ entityType, entityId, compact }: { entityType: Co
   const [rows, setRows] = useState<ViewerComment[] | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
   useEffect(() => {
     let cancelled = false;
     listCommentsAction(entityType, entityId).then((list) => {

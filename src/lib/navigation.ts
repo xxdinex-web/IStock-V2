@@ -29,6 +29,7 @@ export const navItems: NavItem[] = [
   { href: "/customers", label: "Customers" },
   { href: "/suppliers", label: "Suppliers" },
   { href: "/expenses", label: "Expenses" },
+  { href: "/money-sent", label: "Money Sent" },
   { href: "/tax-payments", label: "Tax Payments" },
   { href: "/reports", label: "Reports" },
   { href: "/recycle-bin", label: "Recycle Bin" },

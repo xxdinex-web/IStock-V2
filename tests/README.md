@@ -18,3 +18,15 @@ Run `npm test` and `npm run test:ui` before pushing UI changes. The browser test
 - A reviewed exception gets a `responsive-ok` comment on or above the line.
 - New pages go in `src/lib/navigation.ts` so they appear in the sidebar, the phone drawer and Lite "More".
 - New shared UI belongs in the harness (`src/app/ui-test/page.tsx`) with long sample data.
+
+## Loading states
+
+- Every save shows the app-wide loading screen: put `<FormSaving />` inside a `<form action={serverAction}>`, or use `useSavingTransition()` instead of `useTransition()` in a click/submit handler (`src/components/ui/saving.tsx`).
+- Links and search forms show a loading state by themselves; call `startNavigation(url)` before `router.push(url)`.
+- `npm test` fails if a form, handler or page change forgets this. `tests/ui/saving.test.mjs` proves in a browser that repeated clicks save once.
+
+## Login and role checks
+
+- Start every page with `await requireUser()`, and every server action with a check from `src/lib/session.ts`. The shared layout doesn't protect either of them.
+- Hiding a form from staff isn't enough: its action needs `requireManager()` / `requireAdmin()` too.
+- `npm test` fails if a page or action has no check (`tests/unit/access-guards.test.mjs`).

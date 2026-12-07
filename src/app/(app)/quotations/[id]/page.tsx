@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
@@ -23,6 +24,7 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export default async function QuotationDetailPage({ params }: { params: { id: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!session) notFound();
 

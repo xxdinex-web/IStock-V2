@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { ChevronDown, Search } from "lucide-react";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canViewCost } from "@/lib/rbac";
@@ -15,6 +16,7 @@ type Props = { searchParams: { q?: string; model?: string; all?: string } };
  * card per variant with its in-stock count and price range; tap a card to see each unit.
  */
 export default async function LiteStockPage({ searchParams }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const q = searchParams.q?.trim() ?? "";

@@ -1,4 +1,5 @@
 import { revalidatePath } from "next/cache";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
@@ -12,8 +13,10 @@ import { authOptions } from "@/lib/auth";
 import { EntityDeleteButton, EntityEditButton } from "@/components/ui/entity-editor";
 import { auditChange, diffFields, requireReauthWhen } from "@/lib/entity-guard";
 import type { ActionResult } from "@/components/ui/editable-row";
+import { FormSaving } from "@/components/ui/saving";
 
 export default async function TaxPaymentsPage({ searchParams }: { searchParams: { search?: string; page?: string; pageSize?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const search = searchParams.search?.trim() || "";
   const page = parsePage(searchParams.page);
@@ -35,6 +38,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
 
   async function createTaxPayment(formData: FormData) {
     "use server";
+    await requireUser();
 
     const period = String(formData.get("period") || "").trim();
     const amount = Number(formData.get("amount") || 0);
@@ -72,6 +76,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
   // deleting a payment) needs a review + password and is audit-logged.
   async function updateTaxPayment(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     const payment = await prisma.taxPayment.findUnique({ where: { id } });
     if (!payment) return { ok: false, error: "Tax payment not found." };
@@ -99,6 +104,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
 
   async function deleteTaxPayment(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const guard = await requireReauthWhen(formData, true);
     if (!guard.ok) return guard;
     const id = String(formData.get("id") || "");
@@ -128,6 +134,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
 
       <Card className="mb-4">
         <form action={createTaxPayment} className="grid gap-3 md:grid-cols-5">
+          <FormSaving />
           <label className="grid min-w-0 gap-1 text-sm text-slate-700">
             Period
             <input name="period" required placeholder="e.g. 2026-Q3" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />

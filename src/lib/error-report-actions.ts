@@ -3,6 +3,7 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
+import { currentUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { APP_ERROR_ACTION, logAppError, type AppErrorDetails } from "@/lib/error-log";
 
@@ -11,6 +12,9 @@ const recent = new Map<string, number>();
 
 /** Called from error boundaries and the global browser error listener. */
 export async function reportClientError(report: { kind: "page" | "browser"; message: string; stack?: string; digest?: string; route?: string; userAgent?: string; extra?: Record<string, unknown> }): Promise<string | null> {
+  // Signed-out callers could otherwise fill the error log.
+  const user = await currentUser();
+  if (!user) return null;
   const key = `${report.kind}|${report.route}|${report.message}`.slice(0, 400);
   const now = Date.now();
   if ((recent.get(key) ?? 0) > now - 60_000) return null;

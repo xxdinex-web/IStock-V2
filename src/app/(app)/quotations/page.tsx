@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -15,10 +16,12 @@ import { formatPhoneName } from "@/lib/format-item-name";
 import { QuotationRowActions } from "@/components/quotations/quotation-row-actions";
 import { EntityLink } from "@/components/ui/entity-link";
 import { withErrorLog } from "@/lib/error-log";
+import { FormSaving } from "@/components/ui/saving";
 
 type CartLine = { key: string; unitPrice: number; quantity: number };
 
 export default async function QuotationsPage({ searchParams }: { searchParams: { search?: string; filter?: string; filter3?: string; view?: "list" | "grid"; page?: string; pageSize?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const search = searchParams.search?.trim() || "";
@@ -69,6 +72,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
 
   async function createQuotation(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("quotations: createQuotation", formData, async () => {
       const customerId = String(formData.get("customerId") || "").trim() || null;
       const customerEmail = String(formData.get("customerEmail") || "").trim() || null;
@@ -135,6 +139,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
 
   async function convertQuotationToSale(formData: FormData) {
     "use server";
+    const seller = await requireUser();
     return withErrorLog("quotations: convertQuotationToSale", formData, async () => {
       const quotationId = String(formData.get("quotationId") || "");
       const quotation = await prisma.quotation.findUnique({ where: { id: quotationId } });
@@ -153,7 +158,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
           handlingFee: quotation.handlingFee,
           discount: 0,
           totalAmount: quotation.totalAmount,
-          createdById: session?.user?.id || "system",
+          createdById: seller.id,
         },
       });
 
@@ -178,6 +183,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
 
   async function createCustomerDependency(formData: FormData) {
     "use server";
+    await requireUser();
     const name = String(formData.get("name") || "").trim();
     if (!name) return;
     await prisma.customer.create({ data: { name, phone: String(formData.get("phone") || "").trim() || null, email: String(formData.get("email") || "").trim() || null } });
@@ -251,7 +257,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
 
       {view === "grid" ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {quotations.map((q) =><Card key={q.id}><p className="font-semibold text-slate-900">{q.quoteNumber}</p><p className="mt-1 text-sm text-slate-700">{q.customer ? <EntityLink kind="customer" id={q.customer.id}>{q.customer.name}</EntityLink> : "Walk-in"}</p><p className="text-sm text-slate-700">Valid until {q.validUntil ? q.validUntil.toISOString().slice(0, 10) : "-"}</p><p className="mt-3 text-lg font-semibold text-slate-900">{formatMoney(Number(q.totalAmount))}</p><p className="text-sm text-slate-700">{q.status}</p><span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${q.saleType === "Wholesale" ? "bg-purple-100 text-purple-800" : "bg-slate-100 text-slate-700"}`}>{q.saleType}</span><div className="mt-3 flex flex-wrap gap-2"><Link href={`/quotations/${q.id}`} className="btn btn-sm btn-secondary">View</Link><a href={`/api/quotations/${q.id}/pdf`} download className="btn btn-sm btn-secondary">PDF</a><QuotationRowActions large={true} canDeleteConverted={showCost} username={session?.user?.username} quotation={{ id: q.id, quoteNumber: q.quoteNumber, status: q.status, validUntil: q.validUntil, customerPhone: q.customerPhone, customerEmail: q.customerEmail, notes: q.notes, totalAmount: q.totalAmount, itemCount: q.items.length, convertedSaleNumber: q.convertedSale?.saleNumber ?? null }} />{q.status !== "Converted" ? <form action={convertQuotationToSale}><input type="hidden" name="quotationId" value={q.id} /><button className="btn btn-sm btn-primary">Convert</button></form> : q.convertedSale ? <Link href={`/sales/${q.convertedSale.id}`} className="btn btn-sm btn-secondary">View Sale {q.convertedSale.saleNumber}</Link> : null}</div></Card>)}
+          {quotations.map((q) =><Card key={q.id}><p className="font-semibold text-slate-900">{q.quoteNumber}</p><p className="mt-1 text-sm text-slate-700">{q.customer ? <EntityLink kind="customer" id={q.customer.id}>{q.customer.name}</EntityLink> : "Walk-in"}</p><p className="text-sm text-slate-700">Valid until {q.validUntil ? q.validUntil.toISOString().slice(0, 10) : "-"}</p><p className="mt-3 text-lg font-semibold text-slate-900">{formatMoney(Number(q.totalAmount))}</p><p className="text-sm text-slate-700">{q.status}</p><span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${q.saleType === "Wholesale" ? "bg-purple-100 text-purple-800" : "bg-slate-100 text-slate-700"}`}>{q.saleType}</span><div className="mt-3 flex flex-wrap gap-2"><Link href={`/quotations/${q.id}`} className="btn btn-sm btn-secondary">View</Link><a href={`/api/quotations/${q.id}/pdf`} download className="btn btn-sm btn-secondary">PDF</a><QuotationRowActions large={true} canDeleteConverted={showCost} username={session?.user?.username} quotation={{ id: q.id, quoteNumber: q.quoteNumber, status: q.status, validUntil: q.validUntil, customerPhone: q.customerPhone, customerEmail: q.customerEmail, notes: q.notes, totalAmount: q.totalAmount, itemCount: q.items.length, convertedSaleNumber: q.convertedSale?.saleNumber ?? null }} />{q.status !== "Converted" ? <form action={convertQuotationToSale}><FormSaving /><input type="hidden" name="quotationId" value={q.id} /><button className="btn btn-sm btn-primary">Convert</button></form> : q.convertedSale ? <Link href={`/sales/${q.convertedSale.id}`} className="btn btn-sm btn-secondary">View Sale {q.convertedSale.saleNumber}</Link> : null}</div></Card>)}
         </div>
       ) : (
       <Card>
@@ -281,6 +287,7 @@ export default async function QuotationsPage({ searchParams }: { searchParams: {
                   <td className="px-2 py-2">
                     {q.status !== "Converted" ? (
                       <form action={convertQuotationToSale}>
+                        <FormSaving />
                         <input type="hidden" name="quotationId" value={q.id} />
                         <button className="btn btn-xs btn-primary">Convert</button>
                       </form>

@@ -43,7 +43,7 @@ async function runImport(file: Buffer, fileName: string, userId: string): Promis
     data: { action: "BackupImport", entityType: "Backup", entityId: fileName.slice(0, 120), userId, details: invalid ? { invalid: true } : { summary } },
   });
   if (invalid) return { ok: false, error: "That file isn't a valid IStockPro backup." };
-  for (const path of ["/settings", "/dashboard", "/lots", "/items/phones", "/sales", "/customers", "/suppliers", "/expenses", "/quotations", "/reports"]) revalidatePath(path);
+  for (const path of ["/settings", "/dashboard", "/lots", "/items/phones", "/sales", "/customers", "/suppliers", "/expenses", "/money-sent", "/quotations", "/reports"]) revalidatePath(path);
   return { ok: true, summary };
 }
 

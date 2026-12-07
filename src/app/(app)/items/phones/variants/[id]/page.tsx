@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -18,6 +19,7 @@ import { DeleteVariantButton } from "@/components/items/delete-variant-button";
 import { EntityLink } from "@/components/ui/entity-link";
 
 export default async function PhoneVariantDetailPage({ params }: { params: { id: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!session) notFound();
   const showCost = canViewCost(session.user?.role as "admin" | "manager" | "staff" | undefined);
@@ -45,6 +47,8 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
 
   async function updateVariant(formData: FormData): Promise<ActionResult> {
     "use server";
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
 
     const current = await prisma.phoneVariant.findUnique({ where: { id: params.id }, select: { phoneModelId: true } });
     if (!current) return { ok: false, error: "Variant not found." };
@@ -74,8 +78,10 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
         os: String(formData.get("os") || "").trim() || null,
         networkType: String(formData.get("networkType") || "").trim() || null,
         battery: String(formData.get("battery") || "").trim() || null,
-        defaultTagCost: Number(formData.get("defaultTagCost") || 0),
-        defaultBatteryCost: Number(formData.get("defaultBatteryCost") || 0),
+        // Staff don't see the cost fields, so their saves must leave the stored costs alone.
+        ...(canViewCost(user.role) && formData.has("defaultTagCost")
+          ? { defaultTagCost: Number(formData.get("defaultTagCost") || 0), defaultBatteryCost: Number(formData.get("defaultBatteryCost") || 0) }
+          : {}),
       },
     });
 
@@ -88,6 +94,7 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
 
   async function deleteVariant(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     return deletePhoneVariant(String(formData.get("id") || ""));
   }
 
@@ -134,8 +141,8 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
               os: variant.os,
               networkType: variant.networkType,
               battery: variant.battery,
-              defaultTagCost: Number(variant.defaultTagCost),
-              defaultBatteryCost: Number(variant.defaultBatteryCost),
+              defaultTagCost: showCost ? Number(variant.defaultTagCost) : 0,
+              defaultBatteryCost: showCost ? Number(variant.defaultBatteryCost) : 0,
             }}
             showCost={showCost}
             models={models.map((model) => ({ id: model.id, label: `${model.brand} ${model.modelName}` }))}

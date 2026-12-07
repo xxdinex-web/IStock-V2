@@ -495,3 +495,41 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([action])
 }
+
+/// Money paid out in Sri Lanka (LKR) against foreign currency received abroad. The exchange rate
+/// is always lkrAmount / foreignAmount, so it isn't stored. Not an expense: it's a currency swap
+/// and never enters the P&L.
+model MoneyTransfer {
+  id               String    @id @default(cuid())
+  /// Generated once per opened form; a retried or doubled submit can't save twice.
+  submissionKey    String?   @unique
+  sentDate         DateTime
+  /// ISO code, one of CURRENCIES in src/lib/money-transfers.ts
+  currency         String
+  foreignAmount    Decimal
+  lkrAmount        Decimal
+  recipientName    String?
+  recipientAccount String?
+  reference        String?
+  note             String?
+  createdById      String?
+  /// Soft delete: sits in the Recycle Bin for 30 days and no longer counts in totals.
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  slips MoneyTransferSlip[]
+
+  @@index([sentDate])
+}
+
+model MoneyTransferSlip {
+  id              String        @id @default(cuid())
+  moneyTransfer   MoneyTransfer @relation(fields: [moneyTransferId], references: [id], onDelete: Cascade)
+  moneyTransferId String
+  fileUrl         String
+  fileName        String
+  createdAt       DateTime      @default(now())
+
+  @@index([moneyTransferId])
+}

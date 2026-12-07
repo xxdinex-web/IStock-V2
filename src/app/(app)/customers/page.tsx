@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
@@ -13,10 +14,12 @@ import { checkReauth } from "@/lib/reauth";
 import { EntityDeleteButton } from "@/components/ui/entity-editor";
 import { CustomerEditDialog } from "@/components/customers/customer-edit-dialog";
 import type { ActionResult } from "@/components/ui/editable-row";
+import { FormSaving } from "@/components/ui/saving";
 
 type Props = { searchParams: { search?: string; view?: "list" | "grid"; page?: string; pageSize?: string } };
 
 export default async function CustomersPage({ searchParams }: Props) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const username = session?.user?.username;
   const search = searchParams.search?.trim() || "";
@@ -42,6 +45,7 @@ export default async function CustomersPage({ searchParams }: Props) {
 
   async function createCustomer(formData: FormData) {
     "use server";
+    await requireUser();
 
     const name = String(formData.get("name") || "").trim();
     const phone = String(formData.get("phone") || "").trim() || null;
@@ -55,6 +59,7 @@ export default async function CustomersPage({ searchParams }: Props) {
 
   async function updateCustomer(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
 
     const id = String(formData.get("id") || "");
     const name = String(formData.get("name") || "").trim();
@@ -78,6 +83,7 @@ export default async function CustomersPage({ searchParams }: Props) {
 
   async function deleteCustomer(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const check = await checkReauth(formData);
     if (!check.ok) return check;
     const id = String(formData.get("id") || "");
@@ -104,6 +110,7 @@ export default async function CustomersPage({ searchParams }: Props) {
       />
       <Card className="mb-4">
         <form action={createCustomer} className="grid gap-3 md:grid-cols-4">
+          <FormSaving />
           <input name="name" required placeholder="Customer name" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
           <input name="phone" placeholder="Phone" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
           <input name="email" placeholder="Email" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />

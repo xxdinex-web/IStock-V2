@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
 import { PageHeader } from "@/components/ui/page-header";
@@ -31,6 +32,7 @@ function parseRange(searchParams?: { from?: string; to?: string }) {
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams?: { from?: string; to?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const allowed = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
 

@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
@@ -7,15 +8,19 @@ import { ListControls } from "@/components/ui/list-controls";
 import { Pagination } from "@/components/ui/pagination";
 import { parsePage, parsePageSize } from "@/lib/pagination";
 import { formatMoney } from "@/lib/currency";
+import { canViewCost } from "@/lib/rbac";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { EntityDeleteButton, EntityEditButton } from "@/components/ui/entity-editor";
 import { auditChange } from "@/lib/entity-guard";
 import type { ActionResult } from "@/components/ui/editable-row";
+import { FormSaving } from "@/components/ui/saving";
 
 type Props = { searchParams: { search?: string; view?: "list" | "grid"; page?: string; pageSize?: string } };
 
 export default async function SuppliersPage({ searchParams }: Props) {
+  await requireUser();
+  const showCost = canViewCost((await getServerSession(authOptions))?.user?.role);
   const search = searchParams.search?.trim() || "";
   const view = searchParams.view === "grid" ? "grid" : "list";
   const page = parsePage(searchParams.page);
@@ -41,6 +46,7 @@ export default async function SuppliersPage({ searchParams }: Props) {
 
   async function createSupplier(formData: FormData) {
     "use server";
+    await requireUser();
 
     const name = String(formData.get("name") || "").trim();
     const phone = String(formData.get("phone") || "").trim() || null;
@@ -59,6 +65,7 @@ export default async function SuppliersPage({ searchParams }: Props) {
   // Supplier details are non-sensitive: edit directly, delete with a consequences confirm.
   async function updateSupplier(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     const name = String(formData.get("name") || "").trim();
     if (!id || !name) return { ok: false, error: "Name is required." };
@@ -78,6 +85,7 @@ export default async function SuppliersPage({ searchParams }: Props) {
 
   async function archiveSupplier(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing supplier." };
     const actor = await getServerSession(authOptions);
@@ -137,6 +145,7 @@ export default async function SuppliersPage({ searchParams }: Props) {
 
       <Card className="mb-4">
         <form action={createSupplier} className="grid gap-3 md:grid-cols-4">
+          <FormSaving />
           <input name="name" required placeholder="Supplier name" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
           <input name="phone" placeholder="Phone" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
           <input name="email" placeholder="Email" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
@@ -164,7 +173,7 @@ export default async function SuppliersPage({ searchParams }: Props) {
                 <th className="px-2 py-2">Contact</th>
                 <th className="px-2 py-2">Lots</th>
                 <th className="px-2 py-2">Units Sourced</th>
-                <th className="px-2 py-2">Estimated Spend</th>
+                {showCost ? <th className="px-2 py-2">Estimated Spend</th> : null}
                 <th className="px-2 py-2">Actions</th>
               </tr>
             </thead>
@@ -187,14 +196,14 @@ export default async function SuppliersPage({ searchParams }: Props) {
                     <td className="px-2 py-2">{supplier.phone || supplier.email || "-"}</td>
                     <td className="px-2 py-2">{supplier.lots.length}</td>
                     <td className="px-2 py-2">{units}</td>
-                    <td className="px-2 py-2">{formatMoney(estimatedSpend)}</td>
+                    {showCost ? <td className="px-2 py-2">{formatMoney(estimatedSpend)}</td> : null}
                     <td className="px-2 py-2">{supplierActions(supplier)}</td>
                   </tr>
                 );
               })}
               {!suppliers.length ? (
                 <tr>
-                  <td className="px-2 py-5 text-slate-600" colSpan={6}>
+                  <td className="px-2 py-5 text-slate-600" colSpan={showCost ? 6 : 5}>
                     No suppliers yet.
                   </td>
                 </tr>

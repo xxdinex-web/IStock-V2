@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
+import { MANAGERS_ONLY, SIGNED_OUT, currentManager, currentUser, requireManager, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createOrRestorePhoneVariant } from "@/lib/phone-variants";
 import { Prisma } from "@prisma/client";
@@ -35,12 +36,14 @@ import { createPhoneExpense, expenseCategories, listPhoneExpenses } from "@/lib/
 import { UnitEditProvider } from "@/components/items/unit-edit";
 import { EntityLink } from "@/components/ui/entity-link";
 import { withErrorLog } from "@/lib/error-log";
+import { FormSaving } from "@/components/ui/saving";
 
 function computeGoodsCost(phones: { purchasePrice: unknown }[], accessoryItems: { unitCost: unknown; quantity: number }[]) {
   return phones.reduce((sum, phone) => sum + Number(phone.purchasePrice), 0) + accessoryItems.reduce((sum, item) => sum + Number(item.unitCost) * item.quantity, 0);
 }
 
 export default async function LotDetailPage({ params }: { params: { id: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!session) notFound();
   const showCost = canViewCost(session.user?.role as "admin" | "manager" | "staff" | undefined);
@@ -63,7 +66,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
   ]);
   if (!lot || lot.deletedAt) notFound();
   const supplierOptions = await prisma.supplier.findMany({ where: { OR: [{ deletedAt: null }, { id: lot.supplierId }] }, orderBy: { name: "asc" }, select: { id: true, name: true } });
-  const deleteImpact = await lotDeleteImpact(lot.id);
+  const deleteImpact = await lotDeleteImpact(lot.id, showCost);
   const bookmarked = Boolean(await prisma.lotBookmark.findUnique({ where: { userId_lotId: { userId: session.user.id, lotId: lot.id } } }));
 
   const [lotSaleItems, lotReturnItems, phoneExpenseRows, accessoryExpenseRows] = await Promise.all([
@@ -141,6 +144,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function createModelForLot(formData: FormData) {
     "use server";
+    await requireUser();
 
     const brand = String(formData.get("brand") || "").trim();
     const modelName = String(formData.get("modelName") || "").trim();
@@ -152,6 +156,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function createVariantForLot(formData: FormData): Promise<CreateVariantResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
 
     const phoneModelId = String(formData.get("phoneModelId") || "");
     const variantName = String(formData.get("variantName") || "").trim();
@@ -176,6 +181,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function registerPhonesBatch(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("lots/detail: registerPhonesBatch", formData, async () => {
       let batch: BatchLine[] = [];
       try {
@@ -232,6 +238,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function recordLotPayment(formData: FormData) {
     "use server";
+    await requireManager();
     return withErrorLog("lots/detail: recordLotPayment", formData, async () => {
       const amount = Number(formData.get("amount") || 0);
       const methodInput = String(formData.get("method") || "");
@@ -278,6 +285,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function moveToShipped(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("lots/detail: moveToShipped", formData, async () => {
       if (lot!.status !== "Collection") return;
       const shippingCost = Number(formData.get("shippingCost") || 0);
@@ -304,6 +312,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function markLotCleared(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("lots/detail: markLotCleared", formData, async () => {
       const taxCost = Number(formData.get("taxCost") || 0);
       const customsCost = Number(formData.get("customsCost") || 0);
@@ -336,6 +345,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function editShippingCost(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentManager())) return MANAGERS_ONLY;
 
     const currentLot = await prisma.lot.findUnique({ where: { id: params.id }, select: { status: true, fxDetails: true } });
     if (!currentLot) return { ok: false, error: "Lot not found." };
@@ -369,6 +379,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function editClearanceCharges(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentManager())) return MANAGERS_ONLY;
     // Cleared is terminal — there's no later stage these could belong to, so this is
     // always a same-stage correction and never re-auth gated.
 
@@ -403,6 +414,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function updatePhoneCosts(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentManager())) return MANAGERS_ONLY;
 
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing phone id." };
@@ -450,6 +462,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function toggleBookmark(formData: FormData) {
     "use server";
+    await requireUser();
     const actor = await getServerSession(authOptions);
     const lotId = String(formData.get("lotId") || "");
     if (!actor?.user?.id || !lotId) return;
@@ -463,6 +476,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
   // record, so changing them needs a review + password and is audit-logged.
   async function updateLotDetails(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const current = await prisma.lot.findUnique({ where: { id: params.id } });
     if (!current || current.deletedAt) return { ok: false, error: "Lot not found." };
     const next = {
@@ -493,6 +507,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
   // and the lot's paid total and payment status are recomputed from all its payments.
   async function updateLotPayment(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentManager())) return MANAGERS_ONLY;
     const id = String(formData.get("id") || "");
     const payment = await prisma.lotPayment.findUnique({ where: { id } });
     if (!payment || payment.lotId !== params.id) return { ok: false, error: "Payment not found." };
@@ -547,6 +562,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function deleteLot(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const check = await checkReauth(formData);
     if (!check.ok) return check;
     const cascade = formData.get("cascade") === "1";
@@ -564,6 +580,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function editUnit(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const actor = await getServerSession(authOptions);
     const result = await editPhoneUnit(formData, { userId: actor?.user?.id, canEditCost: canViewCost(actor?.user?.role as "admin" | "manager" | "staff" | undefined) });
     if (result.ok) {
@@ -596,11 +613,13 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function checkImei(imei: string, phoneId: string) {
     "use server";
+    await requireUser();
     return findImeiOwner(imei, phoneId);
   }
 
   async function archivePhone(formData: FormData) {
     "use server";
+    await requireUser();
     const id = String(formData.get("id") || "");
     if (!id) return;
     await prisma.phone.update({ where: { id }, data: { deletedAt: new Date() } });
@@ -610,6 +629,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function createAccessoryForLot(formData: FormData) {
     "use server";
+    await requireUser();
 
     const name = String(formData.get("name") || "").trim();
     const categoryInput = String(formData.get("category") || "");
@@ -630,6 +650,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function addAccessoryToLot(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("lots/detail: addAccessoryToLot", formData, async () => {
       const accessoryId = String(formData.get("accessoryId") || "");
       const quantity = Math.max(0, Math.round(Number(formData.get("quantity") || 0)));
@@ -664,6 +685,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function removeAccessoryFromLot(formData: FormData) {
     "use server";
+    await requireUser();
 
     const id = String(formData.get("id") || "");
     if (!id) return;
@@ -787,6 +809,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
             cost above is the running total of every phone/accessory added below — nothing to type here for that.
           </p>
           <form action={moveToShipped} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <FormSaving />
             <FxAmountInput name="shippingCost" label="Shipping cost" />
             <div className="flex items-end">
               <button className="btn btn-md btn-primary">Mark as Shipped</button>
@@ -805,6 +828,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
           </h2>
           <p className="mb-3 text-sm text-slate-600">This lot was recorded as Shipped with just its goods and shipping cost. Once customs clears it, add the tax/customs/other charges here to mark it Cleared.</p>
           <form action={markLotCleared} className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <FormSaving />
             <FxAmountInput name="taxCost" label="Tax cost" />
             <FxAmountInput name="customsCost" label="Customs clearance charges" />
             <FxAmountInput name="otherCost" label="Other charges" />
@@ -855,6 +879,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
             </InfoHelp>
           </h2>
           <form action={recordLotPayment} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <FormSaving />
             <label className="grid min-w-0 gap-1 text-sm text-slate-700">
               Amount
               <input name="amount" type="number" step="0.01" min={0.01} required placeholder={`Remaining: ${formatMoney(remaining)}`} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
@@ -1011,8 +1036,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
             color: variant.color,
             storage: variant.storage,
             ram: variant.ram,
-            defaultTagCost: Number(variant.defaultTagCost),
-            defaultBatteryCost: Number(variant.defaultBatteryCost),
+            ...(showCost ? { defaultTagCost: Number(variant.defaultTagCost), defaultBatteryCost: Number(variant.defaultBatteryCost) } : {}),
           }))}
           imeiOwners={allPhones}
           showCost={showCost}
@@ -1083,11 +1107,11 @@ export default async function LotDetailPage({ params }: { params: { id: string }
                     grade: phone.grade,
                     batteryHealth: phone.batteryHealth,
                     status: phone.status,
-                    purchasePrice: Number(phone.purchasePrice),
+                    purchasePrice: showCost ? Number(phone.purchasePrice) : 0,
                     wholesalePrice: phone.wholesalePrice !== null ? Number(phone.wholesalePrice) : null,
                     retailPrice: phone.retailPrice !== null ? Number(phone.retailPrice) : null,
-                    tagCost: Number(phone.tagCost),
-                    batteryCost: Number(phone.batteryCost),
+                    tagCost: showCost ? Number(phone.tagCost) : 0,
+                    batteryCost: showCost ? Number(phone.batteryCost) : 0,
                     phoneVariant: { id: phone.phoneVariantId, phoneModelId: phone.phoneVariant.phoneModelId, variantName: phone.phoneVariant.variantName, specs: formatVariantSpecs(phone.phoneVariant), color: phone.phoneVariant.color, storage: phone.phoneVariant.storage, ram: phone.phoneVariant.ram, phoneModel: { brand: phone.phoneVariant.phoneModel.brand, modelName: phone.phoneVariant.phoneModel.modelName } },
                     expenses: expensesByPhone.get(phone.id) ?? [],
                   }}
@@ -1189,6 +1213,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
           Accessories aren&apos;t serialized like phones, so add them by quantity — each add here increases that item&apos;s stock count immediately. Don&apos;t see the item? Create it on the fly with the + option in the picker.
         </p>
         <form action={addAccessoryToLot} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <FormSaving />
           <label className="grid min-w-0 gap-1 text-sm text-slate-700 xl:col-span-2">
             Accessory
             <SearchableSelect
@@ -1203,7 +1228,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
                   { name: "name", label: "Name", required: true },
                   { name: "category", label: "Category", type: "select", required: true, options: [{ value: "Charger", label: "Charger" }, { value: "Cable", label: "Cable" }, { value: "Handsfree", label: "Handsfree" }, { value: "Other", label: "Other" }] },
                   { name: "sku", label: "SKU", required: true },
-                  { name: "purchasePrice", label: "Purchase price", type: "number", required: true },
+                  ...(showCost ? [{ name: "purchasePrice", label: "Purchase price", type: "number" as const, required: true }] : []),
                   { name: "retailPrice", label: "Retail price", type: "number", required: true },
                 ],
               }}
@@ -1242,6 +1267,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
                     <td className="px-2 py-2">{item.createdAt.toISOString().slice(0, 10)}</td>
                     <NoModalCell className="px-2 py-2">
                       <form action={removeAccessoryFromLot}>
+                        <FormSaving label="Deleting…" />
                         <input type="hidden" name="id" value={item.id} />
                         <button className="btn btn-xs btn-danger">Remove</button>
                       </form>

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { Manrope, Space_Grotesk } from "next/font/google";
 import { Toaster } from "react-hot-toast";
+import { SavingOverlay } from "@/components/ui/saving";
 import { RouteProgress } from "@/components/ui/route-progress";
 import "@/app/globals.css";
 import "@/app/theme-dark.css";
@@ -47,6 +48,7 @@ export default function RootLayout({
           <RouteProgress />
         </Suspense>
         {children}
+        <SavingOverlay />
         <Toaster position="top-right" toastOptions={{ className: "!bg-white !text-slate-900 dark:!bg-slate-800 dark:!text-slate-100" }} />
       </body>
     </html>

@@ -13,6 +13,7 @@ import { getUiMode } from "@/lib/ui-mode";
 import { Suspense } from "react";
 import { ReturnToBanner } from "@/components/ui/return-to-banner";
 import { TableSorter } from "@/components/ui/table-sorter";
+import { ContentLoading } from "@/components/ui/content-loading";
 import { BackNav } from "@/components/ui/back-nav";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <BackNav />
             <ReturnToBanner />
           </Suspense>
-          {children}
+          <ContentLoading>{children}</ContentLoading>
         </LiteShell>
       </>
     );
@@ -68,7 +69,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <BackNav />
             <ReturnToBanner />
           </Suspense>
-          {children}
+          <ContentLoading>{children}</ContentLoading>
         </div>
       </main>
     </div>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { ReceiptActions } from "@/components/sales/receipt-actions";
@@ -9,6 +10,7 @@ import { formatSaleItemName } from "@/lib/format-item-name";
 import { companyContactLines, getCompanyLogoUrl, getCompanyProfile } from "@/lib/company";
 
 export default async function ReceiptPage({ params }: { params: { id: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!session) notFound();
 

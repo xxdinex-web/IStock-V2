@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
+import { SIGNED_OUT, currentUser, requireManager, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -22,7 +23,9 @@ import { SaleDeleteDialog } from "@/components/sales/sale-delete-dialog";
 import { deleteSale, loadSaleForDelete, saleDeleteImpact, type LineChoice } from "@/lib/sale-delete";
 import { canVoidInvoices } from "@/lib/rbac";
 import { checkReauth } from "@/lib/reauth";
+import { FormSaving } from "@/components/ui/saving";
 export default async function SaleDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { delete?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   if (!session) notFound();
   const canManagePayments = canViewCost(session.user?.role as "admin" | "manager" | "staff" | undefined);
@@ -96,6 +99,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
 
   async function recordPayment(formData: FormData) {
     "use server";
+    await requireManager();
     return withErrorLog("sales/detail: recordPayment", formData, async () => {
       if (!invoice) return;
       const amount = Number(formData.get("amount") || 0);
@@ -144,6 +148,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
   // selects it immediately.
   async function registerCustomer(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("sales/detail: registerCustomer", formData, async () => {
       const name = String(formData.get("name") || "").trim();
       if (!name) return undefined;
@@ -163,6 +168,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
 
   async function changeSaleCustomer(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     return withErrorLog("sales/detail: changeSaleCustomer", formData, async () => {
       const guard = await requireReauthWhen(formData, true);
       if (!guard.ok) return guard;
@@ -299,6 +305,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
           </h2>
           {remaining > 0 ? (
             <form action={recordPayment} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <FormSaving />
               <label className="grid min-w-0 gap-1 text-sm text-slate-700">
                 Amount
                 <input name="amount" type="number" step="0.01" min={0.01} max={remaining} required placeholder={`Remaining: ${formatMoney(remaining)}`} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />

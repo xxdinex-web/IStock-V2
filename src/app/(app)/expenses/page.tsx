@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
+import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
@@ -18,6 +19,7 @@ import type { ActionResult } from "@/components/ui/editable-row";
 import { EntityLink } from "@/components/ui/entity-link";
 import { withErrorLog } from "@/lib/error-log";
 import { ExpenseStats } from "@/components/expenses/expense-stats";
+import { FormSaving } from "@/components/ui/saving";
 
 const ACCESSORY_CATEGORY_ROUTES: Record<string, string> = {
   Charger: "/items/chargers",
@@ -27,6 +29,7 @@ const ACCESSORY_CATEGORY_ROUTES: Record<string, string> = {
 };
 
 export default async function ExpensesPage({ searchParams }: { searchParams: { search?: string; page?: string; pageSize?: string; view?: string; from?: string; to?: string } }) {
+  await requireUser();
   const statsView = searchParams.view === "stats";
   const session = await getServerSession(authOptions);
   const search = searchParams.search?.trim() || "";
@@ -52,6 +55,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
 
   async function createExpense(formData: FormData) {
     "use server";
+    await requireUser();
     return withErrorLog("expenses: createExpense", formData, async () => {
       const category = String(formData.get("category") || "").trim();
       const description = String(formData.get("description") || "").trim() || null;
@@ -90,6 +94,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
   // (or deleting an expense) needs a review + password and is audit-logged.
   async function updateExpense(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const id = String(formData.get("id") || "");
     const expense = await prisma.expense.findUnique({ where: { id } });
     if (!expense) return { ok: false, error: "Expense not found." };
@@ -117,6 +122,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
 
   async function deleteExpense(formData: FormData): Promise<ActionResult> {
     "use server";
+    if (!(await currentUser())) return SIGNED_OUT;
     const guard = await requireReauthWhen(formData, true);
     if (!guard.ok) return guard;
     const id = String(formData.get("id") || "");
@@ -146,6 +152,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
 
       <Card className="mb-4">
         <form action={createExpense} className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <FormSaving />
           <label className="grid min-w-0 gap-1 text-sm text-slate-700">
             Category
             <input name="category" required placeholder="Category" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />

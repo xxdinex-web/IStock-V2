@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import { Check, ChevronsUpDown, Plus, Search, Smartphone } from "lucide-react";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
 import { ColorChip, SpecChips } from "@/components/ui/spec-chips";
 import { useRouter } from "next/navigation";
 import { SearchableSelect, type QuickAdd } from "@/components/ui/searchable-select";
 import { buildVariantName, compareSizes, normalizeColor, normalizeRam, normalizeStorage } from "@/lib/variant-specs";
+import { useSavingTransition } from "@/components/ui/saving";
 
 export type VariantPickerOption = {
   id: string;
@@ -97,7 +98,7 @@ export function VariantPicker({ variants, value, onChange, name, placeholder = "
   const [inStockOnly, setInStockOnly] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
   const [newVariant, setNewVariant] = useState({ phoneModelId: "", variantName: "", storage: "", ram: "", color: "" });
   // A just-created variant isn't in `variants` until the page refreshes; remember its label.
   const [createdLabel, setCreatedLabel] = useState<{ id: string; label: string } | null>(null);

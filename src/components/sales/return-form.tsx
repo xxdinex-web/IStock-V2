@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { formatMoney } from "@/lib/currency";
 import { SalePickerDialog } from "@/components/sales/sale-picker-dialog";
 import type { ReturnableSale } from "@/lib/return-sale-search";
+import { FormSaving } from "@/components/ui/saving";
 
 type Props = {
   action: (formData: FormData) => void | Promise<void>;
@@ -49,6 +50,7 @@ export function ReturnForm({ action, quickAddSale }: Props) {
       }}
       className="grid gap-3"
     >
+      <FormSaving />
       <input type="hidden" name="saleId" value={selectedSale?.id ?? ""} />
       {picking ? (
         <SalePickerDialog

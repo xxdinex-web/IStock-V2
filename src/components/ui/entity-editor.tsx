@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { startNavigation } from "@/lib/navigation-store";
 import { AlertTriangle, ArrowRight, Ban, Pencil, ShieldAlert, Trash2, ShieldCheck } from "lucide-react";
 import { Modal, modalButton, modalField } from "@/components/ui/modal";
 import { formatMoney } from "@/lib/currency";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { SearchableSelect, type QuickAdd } from "@/components/ui/searchable-select";
+import { useSavingTransition } from "@/components/ui/saving";
 
 export type EditorField = {
   name: string;
@@ -83,7 +85,7 @@ export function EntityEditButton({
   const [values, setValues] = useState<Record<string, string>>({});
   const [step, setStep] = useState<"edit" | "review">("edit");
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
   const formId = `entity-edit-${title.replace(/\W+/g, "-")}-${Object.values(hidden).join("-")}`;
 
   const current = (field: EditorField) => values[field.name] ?? field.value;
@@ -291,7 +293,7 @@ export function EntityDeleteButton({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition("Deleting…");
   const formId = `entity-delete-${Object.values(fields).join("-")}`;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -305,8 +307,10 @@ export function EntityDeleteButton({
         return;
       }
       setOpen(false);
-      if (redirectTo) router.push(redirectTo);
-      else router.refresh();
+      if (redirectTo) {
+        startNavigation(redirectTo);
+        router.push(redirectTo);
+      } else router.refresh();
     });
   }
 

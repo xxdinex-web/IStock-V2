@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Paperclip, Pencil, Plus, Receipt } from "lucide-react";
 import { formatMoney } from "@/lib/currency";
@@ -11,6 +11,7 @@ import { VariantPicker, type CreateVariantResult, type VariantPickerOption } fro
 import { ImeiConflictNotice, type ImeiOwner } from "@/components/items/imei-conflict-notice";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { ActionResult } from "@/components/ui/editable-row";
+import { useSavingTransition } from "@/components/ui/saving";
 
 export type EditableUnit = {
   id: string;
@@ -86,7 +87,7 @@ function UnitEditDialog({ unit, shared, onClose }: { unit: EditableUnit; shared:
   const [imeiOwner, setImeiOwner] = useState<ImeiOwner | null>(null);
   const [prices, setPrices] = useState(unit.prices);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
   const formId = `unit-edit-${unit.id}`;
   // Expenses save on their own; refresh the page once when the popup closes instead of right
   // away, so a refresh never interrupts (or resets) edits still being typed here.
@@ -330,7 +331,7 @@ function UnitExpenses({ phoneId, api, onChanged }: { phoneId: string; api: NonNu
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
 
   // Load once per opened unit. The api object is recreated on every parent render (e.g. after
   // router.refresh), so it lives in a ref rather than the effect deps.

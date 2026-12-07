@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useSavingTransition } from "@/components/ui/saving";
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
@@ -17,7 +18,7 @@ export function useEditableRow(action: (formData: FormData) => Promise<ActionRes
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [pending, startTransition] = useSavingTransition();
 
   function open() {
     setEditing(true);

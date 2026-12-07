@@ -15,7 +15,8 @@ type Accessory = {
   quantity: number;
   soldQuantity: number;
   lowStockThreshold: number;
-  purchasePrice: unknown;
+  /** Left out for roles that can't see cost: hides the purchase price and the cost popup. */
+  purchasePrice?: unknown;
   wholesalePrice: unknown;
   retailPrice: unknown;
   connectorType: string | null;
@@ -48,10 +49,12 @@ function EditForm({ item, error, pending, onSubmit, cancel }: { item: Accessory;
         Low stock threshold
         <input name="lowStockThreshold" type="number" min={0} defaultValue={item.lowStockThreshold} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" />
       </label>
-      <label className="grid min-w-0 gap-1 text-xs text-slate-600">
-        Purchase price
-        <input name="purchasePrice" type="number" step="0.01" min={0} defaultValue={Number(item.purchasePrice)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" />
-      </label>
+      {item.purchasePrice !== undefined ? (
+        <label className="grid min-w-0 gap-1 text-xs text-slate-600">
+          Purchase price
+          <input name="purchasePrice" type="number" step="0.01" min={0} defaultValue={Number(item.purchasePrice)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" />
+        </label>
+      ) : null}
       <label className="grid min-w-0 gap-1 text-xs text-slate-600">
         Wholesale price
         <input name="wholesalePrice" type="number" step="0.01" min={0} defaultValue={Number(item.wholesalePrice)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" />
@@ -74,6 +77,7 @@ function EditForm({ item, error, pending, onSubmit, cancel }: { item: Accessory;
 }
 
 export function AccessoryTableRow({ item, updateAction, archiveAction, username }: Props) {
+  const showCost = item.purchasePrice !== undefined;
   const { editing, error, pending, open, cancel, handleSubmit } = useEditableRow(updateAction);
   const editRowRef = useRef<HTMLTableRowElement>(null);
 
@@ -88,12 +92,67 @@ export function AccessoryTableRow({ item, updateAction, archiveAction, username 
   if (editing) {
     return (
       <tr ref={editRowRef} className="border-b border-slate-200 bg-slate-50">
-        <td className="px-2 py-2" colSpan={10}>
+        <td className="px-2 py-2" colSpan={showCost ? 10 : 9}>
           <EditForm item={item} error={error} pending={pending} onSubmit={handleSubmit} cancel={cancel} />
         </td>
       </tr>
     );
   }
+
+  const content = (
+    <>
+      <td className="px-2 py-2">
+        {item.name}
+        {item.quantity > 0 ? <PriceMissing retail={item.retailPrice} wholesale={item.wholesalePrice} className="mt-1 flex" /> : null}
+      </td>
+      <td className="px-2 py-2">{item.sku}</td>
+      <td className="px-2 py-2 text-xs text-slate-600">
+        {[item.connectorType, item.voltage, item.fastCharging ? "Fast charging" : null].filter(Boolean).join(" · ") || "-"}
+      </td>
+      <td className="px-2 py-2">{item.quantity}</td>
+      <td className="px-2 py-2">{item.soldQuantity}</td>
+      <td className="px-2 py-2">{item.lowStockThreshold}</td>
+      {showCost ? <td className="px-2 py-2">{formatMoney(Number(item.purchasePrice))}</td> : null}
+      <td className="px-2 py-2">{formatMoney(Number(item.wholesalePrice))}</td>
+      <td className="px-2 py-2">{formatMoney(Number(item.retailPrice))}</td>
+      <td className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
+        <div className="flex flex-wrap gap-2">
+          <EntityEditButton
+            title={`Edit ${item.name}`}
+            subtitle={`SKU ${item.sku}`}
+            hidden={{ id: item.id }}
+            action={updateAction}
+            username={username}
+            buttonClassName={undefined}
+            fields={[
+              { name: "name", label: "Name", value: item.name, required: true },
+              { name: "sku", label: "SKU", value: item.sku, required: true },
+              { name: "lowStockThreshold", label: "Low stock threshold", value: String(item.lowStockThreshold), type: "number" },
+              ...(showCost ? [{ name: "purchasePrice", label: "Purchase price", value: String(Number(item.purchasePrice)), type: "number" as const, money: true, sensitive: true }] : []),
+              { name: "wholesalePrice", label: "Wholesale price", value: String(Number(item.wholesalePrice)), type: "number", money: true, sensitive: true },
+              { name: "retailPrice", label: "Retail price", value: String(Number(item.retailPrice)), type: "number", money: true, sensitive: true },
+              { name: "notes", label: "Notes (shown to staff when selling)", value: item.notes ?? "", type: "textarea" },
+            ]}
+          />
+          <ItemCommentsButton entityType="Accessory" entityId={item.id} title={`${item.name} (${item.sku})`} />
+          <EntityDeleteButton
+            label="Archive"
+            confirmLabel="Archive item"
+            title={`Archive ${item.name}?`}
+            fields={{ id: item.id }}
+            action={archiveAction}
+            buttonClassName={undefined}
+            consequences={[
+              item.quantity ? `${item.quantity} unit${item.quantity === 1 ? "" : "s"} in stock leave active stock and can no longer be sold.` : "It has no stock left.",
+              item.soldQuantity ? `Its sales history (${item.soldQuantity} sold) is kept.` : "It has no sales history.",
+              "It stays in the Recycle Bin for 30 days and can be restored.",
+            ]}
+          />
+        </div>
+      </td>
+    </>
+  );
+  if (!showCost) return <tr className="border-b border-slate-200">{content}</tr>;
 
   return (
     <CostRow
@@ -122,34 +181,44 @@ export function AccessoryTableRow({ item, updateAction, archiveAction, username 
         })),
       }}
     >
-      <td className="px-2 py-2">
-        {item.name}
-        {item.quantity > 0 ? <PriceMissing retail={item.retailPrice} wholesale={item.wholesalePrice} className="mt-1 flex" /> : null}
-      </td>
-      <td className="px-2 py-2">{item.sku}</td>
-      <td className="px-2 py-2 text-xs text-slate-600">
-        {[item.connectorType, item.voltage, item.fastCharging ? "Fast charging" : null].filter(Boolean).join(" · ") || "-"}
-      </td>
-      <td className="px-2 py-2">{item.quantity}</td>
-      <td className="px-2 py-2">{item.soldQuantity}</td>
-      <td className="px-2 py-2">{item.lowStockThreshold}</td>
-      <td className="px-2 py-2">{formatMoney(Number(item.purchasePrice))}</td>
-      <td className="px-2 py-2">{formatMoney(Number(item.wholesalePrice))}</td>
-      <td className="px-2 py-2">{formatMoney(Number(item.retailPrice))}</td>
-      <td className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
-        <div className="flex flex-wrap gap-2">
-          <EntityEditButton
+      {content}
+    </CostRow>
+  );
+}
+
+export function AccessoryGridCard({ item, updateAction, archiveAction, username }: Props) {
+  const showCost = item.purchasePrice !== undefined;
+  const { editing, error, pending, open, cancel, handleSubmit } = useEditableRow(updateAction);
+
+  if (editing) {
+    return <EditForm item={item} error={error} pending={pending} onSubmit={handleSubmit} cancel={cancel} />;
+  }
+
+  const content = (
+    <>
+      <p className="font-semibold text-slate-900">{item.name}</p>
+      {item.quantity > 0 ? <PriceMissing retail={item.retailPrice} wholesale={item.wholesalePrice} className="mt-1 flex" /> : null}
+      <p className="mt-1 text-sm text-slate-700">{item.sku}</p>
+      {item.connectorType || item.fastCharging || item.voltage ? (
+        <p className="mt-1 text-xs text-slate-600">
+          {[item.connectorType, item.voltage, item.fastCharging ? "Fast charging" : null].filter(Boolean).join(" · ")}
+        </p>
+      ) : null}
+      <p className="mt-3 text-sm text-slate-700">{item.quantity} in stock | {formatMoney(Number(item.retailPrice))}</p>
+      {item.notes ? <p className="mt-1 text-xs italic text-slate-500">{item.notes}</p> : null}
+      <div className="mt-3 action-row" onClick={(event) => event.stopPropagation()}>
+        <EntityEditButton
             title={`Edit ${item.name}`}
             subtitle={`SKU ${item.sku}`}
             hidden={{ id: item.id }}
             action={updateAction}
             username={username}
-            buttonClassName={undefined}
+            buttonClassName={"btn btn-sm btn-secondary"}
             fields={[
               { name: "name", label: "Name", value: item.name, required: true },
               { name: "sku", label: "SKU", value: item.sku, required: true },
               { name: "lowStockThreshold", label: "Low stock threshold", value: String(item.lowStockThreshold), type: "number" },
-              { name: "purchasePrice", label: "Purchase price", value: String(Number(item.purchasePrice)), type: "number", money: true, sensitive: true },
+              ...(showCost ? [{ name: "purchasePrice", label: "Purchase price", value: String(Number(item.purchasePrice)), type: "number" as const, money: true, sensitive: true }] : []),
               { name: "wholesalePrice", label: "Wholesale price", value: String(Number(item.wholesalePrice)), type: "number", money: true, sensitive: true },
               { name: "retailPrice", label: "Retail price", value: String(Number(item.retailPrice)), type: "number", money: true, sensitive: true },
               { name: "notes", label: "Notes (shown to staff when selling)", value: item.notes ?? "", type: "textarea" },
@@ -162,25 +231,17 @@ export function AccessoryTableRow({ item, updateAction, archiveAction, username 
             title={`Archive ${item.name}?`}
             fields={{ id: item.id }}
             action={archiveAction}
-            buttonClassName={undefined}
+            buttonClassName={"btn btn-sm btn-danger"}
             consequences={[
               item.quantity ? `${item.quantity} unit${item.quantity === 1 ? "" : "s"} in stock leave active stock and can no longer be sold.` : "It has no stock left.",
               item.soldQuantity ? `Its sales history (${item.soldQuantity} sold) is kept.` : "It has no sales history.",
               "It stays in the Recycle Bin for 30 days and can be restored.",
             ]}
           />
-        </div>
-      </td>
-    </CostRow>
+      </div>
+    </>
   );
-}
-
-export function AccessoryGridCard({ item, updateAction, archiveAction, username }: Props) {
-  const { editing, error, pending, open, cancel, handleSubmit } = useEditableRow(updateAction);
-
-  if (editing) {
-    return <EditForm item={item} error={error} pending={pending} onSubmit={handleSubmit} cancel={cancel} />;
-  }
+  if (!showCost) return <div>{content}</div>;
 
   return (
     <CostCard
@@ -208,49 +269,7 @@ export function AccessoryGridCard({ item, updateAction, archiveAction, username 
         })),
       }}
     >
-      <p className="font-semibold text-slate-900">{item.name}</p>
-      {item.quantity > 0 ? <PriceMissing retail={item.retailPrice} wholesale={item.wholesalePrice} className="mt-1 flex" /> : null}
-      <p className="mt-1 text-sm text-slate-700">{item.sku}</p>
-      {item.connectorType || item.fastCharging || item.voltage ? (
-        <p className="mt-1 text-xs text-slate-600">
-          {[item.connectorType, item.voltage, item.fastCharging ? "Fast charging" : null].filter(Boolean).join(" · ")}
-        </p>
-      ) : null}
-      <p className="mt-3 text-sm text-slate-700">{item.quantity} in stock | {formatMoney(Number(item.retailPrice))}</p>
-      {item.notes ? <p className="mt-1 text-xs italic text-slate-500">{item.notes}</p> : null}
-      <div className="mt-3 action-row" onClick={(event) => event.stopPropagation()}>
-        <EntityEditButton
-            title={`Edit ${item.name}`}
-            subtitle={`SKU ${item.sku}`}
-            hidden={{ id: item.id }}
-            action={updateAction}
-            username={username}
-            buttonClassName={"btn btn-sm btn-secondary"}
-            fields={[
-              { name: "name", label: "Name", value: item.name, required: true },
-              { name: "sku", label: "SKU", value: item.sku, required: true },
-              { name: "lowStockThreshold", label: "Low stock threshold", value: String(item.lowStockThreshold), type: "number" },
-              { name: "purchasePrice", label: "Purchase price", value: String(Number(item.purchasePrice)), type: "number", money: true, sensitive: true },
-              { name: "wholesalePrice", label: "Wholesale price", value: String(Number(item.wholesalePrice)), type: "number", money: true, sensitive: true },
-              { name: "retailPrice", label: "Retail price", value: String(Number(item.retailPrice)), type: "number", money: true, sensitive: true },
-              { name: "notes", label: "Notes (shown to staff when selling)", value: item.notes ?? "", type: "textarea" },
-            ]}
-          />
-          <ItemCommentsButton entityType="Accessory" entityId={item.id} title={`${item.name} (${item.sku})`} />
-          <EntityDeleteButton
-            label="Archive"
-            confirmLabel="Archive item"
-            title={`Archive ${item.name}?`}
-            fields={{ id: item.id }}
-            action={archiveAction}
-            buttonClassName={"btn btn-sm btn-danger"}
-            consequences={[
-              item.quantity ? `${item.quantity} unit${item.quantity === 1 ? "" : "s"} in stock leave active stock and can no longer be sold.` : "It has no stock left.",
-              item.soldQuantity ? `Its sales history (${item.soldQuantity} sold) is kept.` : "It has no sales history.",
-              "It stays in the Recycle Bin for 30 days and can be restored.",
-            ]}
-          />
-      </div>
+      {content}
     </CostCard>
   );
 }

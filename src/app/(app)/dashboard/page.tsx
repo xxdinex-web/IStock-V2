@@ -1,3 +1,4 @@
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { PageHeader } from "@/components/ui/page-header";
 import { DataTableShell } from "@/components/ui/data-table-shell";
@@ -11,11 +12,15 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
 import { LotAnalytics, type LotAnalyticsRow, type LotSort } from "@/components/dashboard/lot-analytics";
+import { getMoneySentInsights } from "@/lib/money-transfer-data";
+import { formatRate } from "@/lib/money-transfers";
+import { SentChart } from "@/components/money-sent/charts";
 import { EntityLink } from "@/components/ui/entity-link";
 
 const LOT_SORTS: LotSort[] = ["recent", "sell-through", "stock", "outstanding", "age"];
 
 export default async function DashboardPage({ searchParams }: { searchParams?: { lotSort?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const requestedSort = LOT_SORTS.includes(searchParams?.lotSort as LotSort) ? (searchParams?.lotSort as LotSort) : "recent";
@@ -86,7 +91,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
     ageDays: Math.max(0, Math.floor((Date.now() - lot.purchaseDate.getTime()) / 86_400_000)),
   }));
 
-  const insights = await getDashboardInsights();
+  const [insights, moneySent] = await Promise.all([getDashboardInsights(), getMoneySentInsights()]);
 
   // Money still owed on sales: every unpaid / part-paid invoice on a non-voided sale.
   const openInvoices = await prisma.invoice.findMany({
@@ -153,6 +158,9 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
     { id: "monthly-sales", title: "Sales this month", value: formatMoney(insights.month.revenue), icon: "sales", change: insights.month.revenueChange, changeLabel: "vs same days last month", helper: `${insights.month.sales} sale${insights.month.sales === 1 ? "" : "s"} · avg ${formatMoney(insights.month.avgSale)}`, href: "/sales" },
     ...(showCost
       ? [{ id: "monthly-profit", title: "Gross profit this month", value: formatMoney(insights.month.profit), icon: "profit" as const, change: insights.month.profitChange, changeLabel: "vs same days last month", helper: insights.month.margin !== null ? `${insights.month.margin.toFixed(1)}% margin` : "No sales yet this month", href: "/reports" }]
+      : []),
+    ...(moneySent
+      ? [{ id: "money-sent", title: "Money sent this month", value: formatMoney(moneySent.monthTotal), icon: "sent" as const, change: moneySent.monthChange, changeLabel: "vs same days last month", helper: `${moneySent.monthCount} transfer${moneySent.monthCount === 1 ? "" : "s"}`, href: "/money-sent" }]
       : []),
     { id: "in-stock-phones", title: "Phones in stock", value: String(inStockPhones), icon: "phones", helper: `Retail value ${formatMoney(insights.stockRetailValue)}`, href: "/items/phones?filter=InStock" },
     { id: "low-stock", title: "Low stock alerts", value: String(lowStockTotal), icon: "alert", attention: lowStockTotal > 0, helper: lowStockTotal ? "Models/accessories at or below threshold" : "All stock above thresholds", href: "#low-stock" },
@@ -240,6 +248,45 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
           )}
         </DataTableShell>
       </div>
+
+      {moneySent ? (
+        <div className="mt-6 grid gap-4 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <DataTableShell
+              title="Money sent — last 30 days"
+              help="LKR paid out in Sri Lanka per day, colored by the currency received abroad. Hover a day for details."
+              toolbar={
+                <>
+                  <span className="text-sm font-semibold text-slate-900">{formatMoney(moneySent.last30Total)}</span>
+                  <Link href="/money-sent" className="text-sm text-slate-600 underline">All transfers</Link>
+                </>
+              }
+            >
+              <SentChart buckets={moneySent.buckets} />
+            </DataTableShell>
+          </div>
+          <DataTableShell title="Your exchange rates" help="LKR per 1 unit, from your own transfers in the last 30 days. Volatility is the typical move between transfer days; it needs transfers on 3 different days.">
+            {moneySent.currencies.length ? (
+              <ul className="grid gap-3 text-sm">
+                {moneySent.currencies.slice(0, 6).map((row) => (
+                  <li key={row.currency} className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0">
+                      <Link href={`/money-sent?currency=${row.currency}`} className="font-medium text-slate-900 hover:underline">{row.currency}</Link>
+                      <span className="block text-xs text-slate-500">{row.volatilityPct === null ? "Volatility: not enough days yet" : `Volatility ${row.volatilityPct.toFixed(2)}%`}</span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block font-semibold text-slate-900">{formatRate(row.latestRate)}</span>
+                      <span className="text-xs text-slate-500">{row.changePct === null ? "latest rate" : `${row.changePct >= 0 ? "▲" : "▼"} ${Math.abs(row.changePct).toFixed(2)}%`}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-500">No transfers in the last 30 days.</p>
+            )}
+          </DataTableShell>
+        </div>
+      ) : null}
 
       <LotAnalytics lots={lotRows} showCost={showCost} sort={lotSort} />
 

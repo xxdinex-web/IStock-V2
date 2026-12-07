@@ -92,12 +92,10 @@ function updateIndicators(table: HTMLTableElement) {
   const headers = table.tHead?.rows[0]?.cells;
   if (!headers) return;
   Array.from(headers).forEach((header, index) => {
-    const indicator = header.querySelector<HTMLElement>("[data-sort-indicator]");
-    if (!indicator) return;
+    if (!header.dataset.sortDirection) return;
     const active = state?.column === index;
     header.setAttribute("aria-sort", active ? (state!.direction === "asc" ? "ascending" : "descending") : "none");
-    indicator.textContent = active ? (state!.direction === "asc" ? "▲" : "▼") : "↕";
-    indicator.style.opacity = active ? "1" : "0.35";
+    header.dataset.sortDirection = active ? state!.direction : "none";
   });
 }
 
@@ -114,12 +112,9 @@ function enhance(table: HTMLTableElement) {
     header.style.userSelect = "none";
     header.tabIndex = 0;
     header.title = `Sort by ${label}`;
-    const indicator = document.createElement("span");
-    indicator.dataset.sortIndicator = "";
-    indicator.setAttribute("aria-hidden", "true");
-    indicator.style.cssText = "margin-left:4px;font-size:9px;opacity:.35;display:inline-block;";
-    indicator.textContent = "↕";
-    header.appendChild(indicator);
+    // The arrow is drawn by CSS (globals.css) from this attribute. Adding an element here instead
+    // would break hydration if React hasn't finished with the page (errors #425/#422).
+    header.dataset.sortDirection = "none";
     const toggle = () => {
       const state = STATE.get(table);
       if (!state || state.column !== index) STATE.set(table, { column: index, direction: "asc" });

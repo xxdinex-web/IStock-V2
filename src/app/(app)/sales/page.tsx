@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost, canVoidInvoices } from "@/lib/rbac";
@@ -26,6 +27,7 @@ function invoiceStatusColor(status?: string) {
 }
 
 export default async function SalesPage({ searchParams }: { searchParams: { search?: string; filter?: string; filter2?: string; filter3?: string; view?: "list" | "grid"; page?: string; pageSize?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const showCost = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const canDeleteSales = canVoidInvoices(session?.user?.role as "admin" | "manager" | "staff" | undefined);
@@ -66,6 +68,7 @@ export default async function SalesPage({ searchParams }: { searchParams: { sear
 
   async function createSale(formData: FormData) {
     "use server";
+    const seller = await requireUser();
     return withErrorLog("sales: createSale", formData, async () => {
       const customerId = String(formData.get("customerId") || "").trim() || null;
       const saleTypeInput = String(formData.get("saleType") || "Retail");
@@ -147,7 +150,7 @@ export default async function SalesPage({ searchParams }: { searchParams: { sear
             handlingFee,
             discount,
             totalAmount,
-            createdById: session?.user?.id || "system",
+            createdById: seller.id,
             items: {
               create: resolvedLines.map((line) => ({
                 phoneId: line.itemType === "phone" ? line.itemId : null,
@@ -195,6 +198,7 @@ export default async function SalesPage({ searchParams }: { searchParams: { sear
 
   async function createCustomerDependency(formData: FormData) {
     "use server";
+    await requireUser();
     const name = String(formData.get("name") || "").trim();
     if (!name) return;
     await prisma.customer.create({ data: { name, phone: String(formData.get("phone") || "").trim() || null, email: String(formData.get("email") || "").trim() || null } });

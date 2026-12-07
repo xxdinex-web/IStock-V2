@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, Boxes, CircleDollarSign, Eye, EyeOff, FileClock, Headphones, Package, Receipt, RotateCcw, Smartphone, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Boxes, CircleDollarSign, Eye, EyeOff, FileClock, Headphones, Package, Receipt, RotateCcw, Send, Smartphone, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
 
@@ -19,6 +19,7 @@ const ICONS: Record<string, LucideIcon> = {
   accessories: Headphones,
   value: Wallet,
   package: Package,
+  sent: Send,
 };
 
 export type DashboardWidget = {

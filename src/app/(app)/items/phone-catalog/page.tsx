@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight, BarChart3, Boxes, LayoutGrid, List, Smartphone } from "lucide-react";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
@@ -24,6 +25,7 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
 const DAY = 86_400_000;
 
 export default async function PhoneCatalogPage({ searchParams = {} }: { searchParams?: SearchParams }) {
+  await requireUser();
   const tab: Tab = searchParams.tab === "models" || searchParams.tab === "stats" ? searchParams.tab : "variants";
   const view = searchParams.view === "list" ? "list" : "grid";
   const search = searchParams.search?.trim().toLowerCase() || "";

@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
+import { requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
@@ -10,9 +11,11 @@ import { formatPhoneName } from "@/lib/format-item-name";
 import { formatMoney } from "@/lib/currency";
 import { SOFT_DELETE_RETENTION_DAYS } from "@/lib/purge";
 import { checkRestore, daysLeft, lotRestoreOptions, originalLotNumber, restoreItem, restoreLotSelection, retentionCutoff, type RecycleKind, type RestoreIssue, type RestoreResult } from "@/lib/recycle-bin";
+import { ifMoneyTables } from "@/lib/money-transfer-data";
+import { formatForeign } from "@/lib/money-transfers";
 import { LotRestoreDialog } from "@/components/ui/lot-restore-dialog";
 
-const KINDS: RecycleKind[] = ["lot", "phone", "variant", "model", "customer", "supplier", "accessory", "payment", "lotPayment"];
+const KINDS: RecycleKind[] = ["lot", "phone", "variant", "model", "customer", "supplier", "accessory", "payment", "lotPayment", "moneyTransfer"];
 
 type Row = { kind: RecycleKind; id: string; title: string; detail: string; deletedAt: Date };
 
@@ -26,9 +29,11 @@ const KIND_LABELS: Record<RecycleKind, string> = {
   accessory: "Accessories",
   payment: "Customer payments",
   lotPayment: "Supplier payments",
+  moneyTransfer: "Money sent",
 };
 
 export default async function RecycleBinPage({ searchParams }: { searchParams: { type?: string } }) {
+  await requireUser();
   const session = await getServerSession(authOptions);
   const allowed = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   if (!allowed) {
@@ -45,7 +50,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
   const typeFilter = KINDS.includes(searchParams.type as RecycleKind) ? (searchParams.type as RecycleKind) : null;
   const recent = { deletedAt: { not: null, gte: retentionCutoff() } };
 
-  const [lots, phones, variants, models, customers, suppliers, accessories, payments, lotPayments] = await Promise.all([
+  const [lots, phones, variants, models, customers, suppliers, accessories, payments, lotPayments, moneyTransfers] = await Promise.all([
     prisma.lot.findMany({ where: recent, include: { supplier: true, _count: { select: { phones: true } } } }),
     prisma.phone.findMany({ where: recent, include: { lot: true, phoneVariant: { include: { phoneModel: true } } } }),
     prisma.phoneVariant.findMany({ where: recent, include: { phoneModel: true } }),
@@ -55,6 +60,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
     prisma.accessory.findMany({ where: recent }),
     prisma.payment.findMany({ where: recent, include: { invoice: { select: { invoiceNumber: true, sale: { select: { saleNumber: true, customer: { select: { name: true } } } } } } } }),
     prisma.lotPayment.findMany({ where: recent, include: { lot: { select: { lotNumber: true, supplier: { select: { name: true } } } } } }),
+    ifMoneyTables(prisma.moneyTransfer.findMany({ where: recent, include: { _count: { select: { slips: true } } } }), []),
   ]);
 
   // Units deleted in the same action as their (still deleted) lot are restored from the lot's
@@ -86,6 +92,13 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
       detail: `Supplier payment on lot ${originalLotNumber(payment.lot.lotNumber)} · ${payment.lot.supplier.name} · paid ${payment.paidAt.toISOString().slice(0, 10)}${payment.reference ? ` · ref ${payment.reference}` : ""}`,
       deletedAt: payment.deletedAt!,
     })),
+    ...moneyTransfers.map((transfer) => ({
+      kind: "moneyTransfer" as const,
+      id: transfer.id,
+      title: `${formatMoney(transfer.lkrAmount)} for ${formatForeign(Number(transfer.foreignAmount), transfer.currency)}`,
+      detail: [`Sent ${transfer.sentDate.toISOString().slice(0, 10)}`, transfer.recipientName, transfer.reference && `ref ${transfer.reference}`, `${transfer._count.slips} slip(s)`].filter(Boolean).join(" · "),
+      deletedAt: transfer.deletedAt!,
+    })),
   ].sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
 
   // Constraint pre-check, so conflicts show next to each item before anyone clicks Restore.
@@ -111,7 +124,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
     const result = await restoreItem(kind, id);
     if (result.ok) {
       await prisma.auditLog.create({ data: { action: "Restore", entityType: kind, entityId: id, userId: actor?.user?.id || null, details: {} } });
-      for (const path of ["/recycle-bin", "/lots", "/items/phones", "/items/phone-catalog", "/customers", "/suppliers", "/dashboard", "/sales", "/reports", "/lite"]) revalidatePath(path);
+      for (const path of ["/recycle-bin", "/lots", "/items/phones", "/items/phone-catalog", "/customers", "/suppliers", "/dashboard", "/money-sent", "/sales", "/reports", "/lite"]) revalidatePath(path);
       if (kind === "lotPayment" || kind === "payment") revalidatePath("/", "layout");
     }
     return result;

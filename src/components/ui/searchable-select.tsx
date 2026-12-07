@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { whileSaving } from "@/lib/saving-store";
 
 type Option = { label: string; value: string };
 
@@ -131,7 +132,7 @@ export function SearchableSelect({ name, value, defaultValue = "", placeholder =
     setSubmitting(true);
     const formData = new FormData();
     quickAdd.fields.forEach((field) => formData.append(field.name, addValues[field.name] ?? ""));
-    const created = await quickAdd.action(formData);
+    const created = await whileSaving(undefined, async () => quickAdd.action(formData)).finally(() => setSubmitting(false));
     if (created && typeof created === "object" && "value" in created && typeof (created as { value: unknown }).value === "string") {
       selectOption((created as { value: string }).value);
     }
@@ -140,7 +141,6 @@ export function SearchableSelect({ name, value, defaultValue = "", placeholder =
     // server action's revalidatePath() marked it stale — without this, the newly
     // created option silently doesn't exist in `options` until a manual page reload.
     router.refresh();
-    setSubmitting(false);
     setAddValues({});
     setAdding(false);
   }
