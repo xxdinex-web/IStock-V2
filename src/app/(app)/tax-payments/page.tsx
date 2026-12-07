@@ -15,10 +15,11 @@ import { auditChange, diffFields, requireReauthWhen } from "@/lib/entity-guard";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { FormSaving } from "@/components/ui/saving";
 
-export default async function TaxPaymentsPage({ searchParams }: { searchParams: { search?: string; page?: string; pageSize?: string } }) {
+export default async function TaxPaymentsPage({ searchParams }: { searchParams: { search?: string; view?: string; page?: string; pageSize?: string } }) {
   await requireUser();
   const session = await getServerSession(authOptions);
   const search = searchParams.search?.trim() || "";
+  const grid = searchParams.view === "grid";
   const page = parsePage(searchParams.page);
   const pageSize = parsePageSize(searchParams.pageSize);
   const taxWhere = search ? { OR: [{ period: { contains: search, mode: "insensitive" as const } }, { note: { contains: search, mode: "insensitive" as const } }] } : undefined;
@@ -159,11 +160,11 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
         </form>
       </Card>
 
-      <ListControls search={search} placeholder="Search tax period or note" showViewToggle={false} />
+      <ListControls search={search} placeholder="Search tax period or note" view={grid ? "grid" : "list"} />
 
       <Card>
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`min-w-full text-sm ${grid ? "table-cards" : ""}`}>
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-2 py-2">Paid Date</th>
@@ -177,10 +178,10 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
             <tbody>
               {taxPayments.map((payment, i) => (
                 <tr key={payment.id} className="border-b border-slate-200">
-                  <td className="px-2 py-2">{payment.paidDate.toISOString().slice(0, 10)}</td>
-                  <td className="px-2 py-2">{payment.period}</td>
-                  <td className="px-2 py-2">{formatMoney(Number(payment.amount))}</td>
-                  <td className="px-2 py-2">
+                  <td data-label="Paid date" className="px-2 py-2">{payment.paidDate.toISOString().slice(0, 10)}</td>
+                  <td data-label="Period" className="px-2 py-2">{payment.period}</td>
+                  <td data-label="Amount" className="px-2 py-2">{formatMoney(Number(payment.amount))}</td>
+                  <td data-label="Receipts" className="px-2 py-2">
                     {receiptLinksByPayment[i].length ? (
                       <div className="flex flex-wrap gap-2">
                         {receiptLinksByPayment[i].map((link, j) => (
@@ -193,8 +194,8 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
                       "-"
                     )}
                   </td>
-                  <td className="px-2 py-2">{payment.note || "-"}</td>
-                  <td className="px-2 py-2">
+                  <td data-label="Note" className="px-2 py-2">{payment.note || "-"}</td>
+                  <td data-label="Actions" className="px-2 py-2">
                     <div className="flex flex-wrap gap-1.5">
                       <EntityEditButton
                         title="Edit tax payment"
@@ -229,7 +230,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
           </table>
         </div>
       </Card>
-      <Pagination page={page} pageSize={pageSize} total={total} query={search ? { search } : {}} />
+      <Pagination page={page} pageSize={pageSize} total={total} query={{ ...(search ? { search } : {}), ...(grid ? { view: "grid" } : {}) }} />
     </div>
   );
 }

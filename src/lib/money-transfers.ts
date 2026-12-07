@@ -192,6 +192,20 @@ export function totalsByCurrency(rows: { currency: string; foreignAmount: number
   return Array.from(totals.values()).sort((a, b) => order.indexOf(a.currency) - order.indexOf(b.currency));
 }
 
+export type CurrencyLine = { currency: string; received: number; lkrSent: number; rate: number | null };
+/**
+ * One line per currency: what was received, the LKR sent for it, and the rate. `sent` comes from
+ * chartRows, so there can also be an "Other" line (linked to several currencies) and an UNLINKED one.
+ */
+export function currencyLines(received: { currency: string; foreignAmount: number }[], sent: TransferRow[], rates: { currency: string; averageRate: number }[]): CurrencyLine[] {
+  const lkr = new Map<string, number>();
+  for (const row of sent) lkr.set(row.currency, (lkr.get(row.currency) ?? 0) + row.lkrAmount);
+  const totals = new Map(totalsByCurrency(received).map((entry) => [entry.currency, entry.total]));
+  return [...CURRENCIES.map((option) => option.code as string), "Other", UNLINKED]
+    .filter((currency) => totals.has(currency) || lkr.has(currency))
+    .map((currency) => ({ currency, received: totals.get(currency) ?? 0, lkrSent: lkr.get(currency) ?? 0, rate: rates.find((entry) => entry.currency === currency)?.averageRate ?? null }));
+}
+
 // ---- Groups -------------------------------------------------------------------------------------
 
 export const GROUP_SORTS = [

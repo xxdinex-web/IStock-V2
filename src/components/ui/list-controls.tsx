@@ -19,9 +19,6 @@ type Props = {
   filterOptions3?: FilterOption[];
   placeholder?: string;
   view?: "list" | "grid";
-  /** Set false for pages that only ever render a table (no Grid view implemented) — an
-   * always-visible List/Grid toggle with no working Grid mode behind it is a dead control. */
-  showViewToggle?: boolean;
   /** Adds a "From"/"To" date pair to the same search form (e.g. filtering a list by a
    * date field) — submitted and preserved across the List/Grid toggle alongside search. */
   dateRange?: { from?: string; to?: string };
@@ -42,11 +39,11 @@ export function ListControls({
   filterOptions3 = [],
   placeholder = "Search",
   view = "list",
-  showViewToggle = true,
   dateRange,
   preserve = {},
 }: Props) {
-  const query = new URLSearchParams();
+  const kept = Object.entries(preserve).filter(([, value]) => value);
+  const query = new URLSearchParams(kept);
   if (search) query.set("search", search);
   if (filter) query.set("filter", filter);
   if (filter2) query.set("filter2", filter2);
@@ -61,7 +58,8 @@ export function ListControls({
 
   return (
     <form method="get" className="mb-4 flex flex-col gap-2 rounded-xl border border-slate-200 bg-white/70 p-3 sm:flex-row sm:items-center">
-      {Object.entries(preserve).filter(([, value]) => value).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
+      {kept.map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
+      {view === "grid" ? <input type="hidden" name="view" value="grid" /> : null}
       <input
         name="search"
         defaultValue={search}
@@ -90,16 +88,14 @@ export function ListControls({
         </div>
       ) : null}
       <button className="btn btn-md btn-primary">Apply</button>
-      {showViewToggle ? (
-        <div className="flex shrink-0 rounded-lg border border-slate-300 bg-white p-1 text-sm">
-          <Link href={`?${listQuery.toString()}`} className={`flex-1 rounded-md px-4 py-2 text-center transition sm:flex-none sm:px-3 sm:py-1 ${view === "list" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
-            List
-          </Link>
-          <Link href={`?${gridQuery.toString()}`} className={`flex-1 rounded-md px-4 py-2 text-center transition sm:flex-none sm:px-3 sm:py-1 ${view === "grid" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
-            Grid
-          </Link>
-        </div>
-      ) : null}
+      <div className="flex shrink-0 rounded-lg border border-slate-300 bg-white p-1 text-sm">
+        <Link href={`?${listQuery.toString()}`} className={`flex-1 rounded-md px-4 py-2 text-center transition sm:flex-none sm:px-3 sm:py-1 ${view === "list" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
+          List
+        </Link>
+        <Link href={`?${gridQuery.toString()}`} className={`flex-1 rounded-md px-4 py-2 text-center transition sm:flex-none sm:px-3 sm:py-1 ${view === "grid" ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
+          Grid
+        </Link>
+      </div>
     </form>
   );
 }

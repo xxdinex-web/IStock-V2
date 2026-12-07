@@ -1,43 +1,33 @@
-import type { ReactNode } from "react";
 import Link from "next/link";
-import { Link2 } from "lucide-react";
+import { Eye } from "lucide-react";
 import type { Prisma } from "@prisma/client";
 import { currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { formatMoney } from "@/lib/currency";
 import { chartRows, ifMoneyTables, loadLinkedSets, loadReceivedNodes, loadSentNodes } from "@/lib/money-transfer-data";
-import { addMoneySlips, createMoneyGroup, createMoneyRecord, deleteMoneyRecord, listMoneyPicks, removeMoneySlip, saveMoneyPicks, startSlipUpload, updateMoneyRecord, uploadSlipDirect, type PickTarget } from "@/lib/money-transfer-actions";
-import { addDays, addMonths, bucketSent, CURRENCIES, currencyStats, dayRange, formatForeign, formatRate, GROUP_SORTS, isCurrency, resolveRange, sortGroups, sriLankaToday, totalsByCurrency } from "@/lib/money-transfers";
+import { createMoneyGroup, createMoneyRecord, listMoneyGroups } from "@/lib/money-transfer-actions";
+import { addDays, addMonths, bucketSent, currencyStats, dayRange, formatForeign, formatRate, GROUP_SORTS, isCurrency, resolveRange, sortGroups, sriLankaToday, totalsByCurrency } from "@/lib/money-transfers";
 import { parsePage, parsePageSize } from "@/lib/pagination";
-import { getSignedDownloadUrl, isStorageKey } from "@/lib/storage";
 import { Card } from "@/components/ui/card";
-import { EntityDeleteButton, EntityEditButton, type EditorField } from "@/components/ui/entity-editor";
 import { InfoHelp } from "@/components/ui/info-help";
+import { LayoutSwitch } from "@/components/ui/layout-switch";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
 import { StatCard } from "@/components/ui/stat-card";
 import { RateChart, SentChart } from "@/components/money-sent/charts";
 import { GroupForm } from "@/components/money-sent/group-form";
-import { PicksDialog } from "@/components/money-sent/picks-dialog";
-import { SlipsDialog } from "@/components/money-sent/slips-dialog";
+import { GroupPicker } from "@/components/money-sent/group-picker";
+import { currencyOptions, dayOf, groupUrl, HEAD, joined, moneyRecords, RecordsList, slipApi, type Row } from "@/components/money-sent/records";
 import { TransferForm } from "@/components/money-sent/transfer-form";
 
 const FIELD = "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 const FIELD_LABEL = "grid min-w-0 gap-1 text-xs font-medium text-slate-600";
-const HEAD = "border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500";
 const percent = (value: number | null, signed = false) => (value === null ? "—" : `${signed && value > 0 ? "+" : ""}${value.toFixed(2)}%`);
-const dayOf = (date: Date) => date.toISOString().slice(0, 10);
-const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 const listed = (totals: { currency: string; total: number }[]) => totals.map((entry) => formatForeign(entry.total, entry.currency)).join(" · ");
-const slipApi = { start: startSlipUpload, direct: uploadSlipDirect };
-const currencyOptions = CURRENCIES.map((option) => ({ value: option.code as string, label: `${option.code} — ${option.name}` }));
 
 const VIEWS = { sent: "Sent", received: "Received", groups: "Groups" };
 type View = keyof typeof VIEWS;
-type Kind = "sent" | "received" | "group";
-type Search = { view?: string; from?: string; to?: string; currency?: string; search?: string; group?: string; links?: string; sort?: string; page?: string; pageSize?: string };
-/** A sent or a received, ready to show: both lists have the same columns. */
-type Row = { id: string; day: string; amount: number; amountText: string; links: string[]; rate: string; name: string | null; account: string | null; about: string; group: { id: string; name: string } | null; actions: ReactNode };
+type Search = { view?: string; from?: string; to?: string; currency?: string; search?: string; group?: string; links?: string; sort?: string; layout?: string; page?: string; pageSize?: string };
 
 const RECORD_SORTS = [
   { value: "newest", label: "Date: newest first" },
@@ -80,14 +70,20 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
 
   const username = (await currentUser())?.username;
   const view: View = searchParams.view === "received" || searchParams.view === "groups" ? searchParams.view : "sent";
-  const allGroups = await prisma.moneyGroup.findMany({
-    where: { deletedAt: null },
-    orderBy: [{ fromDate: "desc" }, { name: "asc" }],
-    include: { sent: { where: { deletedAt: null }, select: { lkrAmount: true } }, received: { where: { deletedAt: null }, select: { currency: true, foreignAmount: true } } },
-  });
-  const group = allGroups.find((row) => row.id === searchParams.group);
+  const [groupCount, group, allGroups] = await Promise.all([
+    prisma.moneyGroup.count({ where: { deletedAt: null } }),
+    searchParams.group ? prisma.moneyGroup.findFirst({ where: { id: searchParams.group, deletedAt: null } }) : null,
+    // Only the Groups tab needs them all, to order them by their totals.
+    view === "groups"
+      ? prisma.moneyGroup.findMany({
+          where: { deletedAt: null },
+          orderBy: [{ fromDate: "desc" }, { name: "asc" }],
+          include: { sent: { where: { deletedAt: null }, select: { lkrAmount: true } }, received: { where: { deletedAt: null }, select: { currency: true, foreignAmount: true } } },
+        })
+      : [],
+  ]);
   // Opening a group shows its whole period.
-  const { from, to } = resolveRange(searchParams.from ?? (group && dayOf(group.fromDate)), searchParams.to ?? (group && dayOf(group.toDate)), today);
+  const { from, to } = resolveRange(searchParams.from ?? (group ? dayOf(group.fromDate) : undefined), searchParams.to ?? (group ? dayOf(group.toDate) : undefined), today);
   const currency = isCurrency(searchParams.currency) ? searchParams.currency : "";
   const search = searchParams.search?.trim() || "";
   const unlinkedOnly = searchParams.links === "none";
@@ -128,7 +124,9 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
   for (const { row } of [...sets].sort((a, b) => ((a.row?.day ?? "") < (b.row?.day ?? "") ? -1 : 1))) if (row) lastRates[row.currency] = row.lkrAmount / row.foreignAmount;
 
   const keep: Record<string, string> = { ...(currency ? { currency } : {}), ...(search ? { search } : {}), ...(group ? { group: group.id } : {}) };
-  const url = (params: Record<string, string>) => `/money-sent?${new URLSearchParams(params)}`;
+  const list = searchParams.layout !== "grid";
+  const layout: Record<string, string> = list ? {} : { layout: "grid" };
+  const url = (params: Record<string, string>) => `/money-sent?${new URLSearchParams({ ...layout, ...params })}`;
   const presets = [
     { label: "This month", from: `${today.slice(0, 7)}-01` },
     { label: "30 days", from: addDays(today, -29) },
@@ -137,132 +135,21 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
     { label: "This year", from: `${today.slice(0, 4)}-01-01` },
   ];
 
-  const picks = (target: PickTarget, label: string, title: string, subtitle: string, help: string) => (
-    <PicksDialog
-      target={target}
-      title={title}
-      subtitle={subtitle}
-      help={help}
-      username={username}
-      list={listMoneyPicks}
-      save={saveMoneyPicks}
-      label={
-        <>
-          <Link2 /> {label}
-        </>
-      }
-    />
-  );
-  // Every field is sensitive here: any edit is reviewed, needs the password and is audited.
-  const editButton = (kind: Kind, id: string, title: string, subtitle: string, fields: EditorField[]) => (
-    <EntityEditButton title={title} subtitle={subtitle} hidden={{ kind, id }} action={updateMoneyRecord} username={username} fields={fields.map((field) => ({ ...field, sensitive: true }))} />
-  );
-  const deleteButton = (kind: Kind, id: string, title: string, consequences: string[], kept?: string[]) => (
-    <EntityDeleteButton title={title} sensitive username={username} fields={{ kind, id }} action={deleteMoneyRecord} consequences={consequences} kept={kept} />
-  );
-  const slipsButton = async (kind: "sent" | "received", id: string, title: string, slips: { id: string; fileName: string; fileUrl: string }[]) => {
-    const links = await Promise.all(slips.map(async (slip) => ({ id: slip.id, name: slip.fileName, url: isStorageKey(slip.fileUrl) ? await getSignedDownloadUrl(slip.fileUrl) : slip.fileUrl })));
-    return <SlipsDialog kind={kind} id={id} title={title} slips={links} api={slipApi} username={username} addAction={addMoneySlips} removeAction={removeMoneySlip} />;
-  };
-
   // ---- Sent and received lists ----
+  const { listSent, listReceived, groupActions } = moneyRecords(username, sets);
   let rows: Row[] = [];
   let count = 0;
   const paging = { skip: (page - 1) * pageSize, take: pageSize };
-  const direction = sort === "oldest" || sort === "amount-asc" || sort === "name" ? ("asc" as const) : ("desc" as const);
-  const byName = { sort: direction, nulls: "last" as const };
-  const liveSlips = { where: { deletedAt: null }, orderBy: { createdAt: "asc" as const } };
-  const rateOf = (set: (typeof sets)[number] | undefined) => (!set ? "—" : set.row ? `${set.row.currency} ${formatRate(set.row.lkrAmount / set.row.foreignAmount)}` : "Mixed currencies");
-  const binNote = "It goes to the Recycle Bin with its links and slips, and can be restored for 30 days.";
-
   if (view === "sent") {
     count = unlinkedOnly ? openSent : sentRows.length;
-    const records = await prisma.moneySent.findMany({
-      where: unlinkedOnly ? { AND: [sentWhere, { links: { none: { received: { deletedAt: null } } } }] } : sentWhere,
-      ...paging,
-      orderBy: [sort.startsWith("amount") ? { lkrAmount: direction } : sort === "name" ? { recipientName: byName } : { sentDate: direction }, { createdAt: "desc" }, { id: "asc" }],
-      include: { slips: liveSlips, group: true, links: { where: { received: { deletedAt: null } }, include: { received: true }, orderBy: { createdAt: "asc" } } },
-    });
-    rows = await Promise.all(
-      records.map(async (record) => {
-        const title = `${formatMoney(record.lkrAmount)} sent ${dayOf(record.sentDate)}`;
-        return {
-          id: record.id,
-          day: dayOf(record.sentDate),
-          amount: Number(record.lkrAmount),
-          amountText: formatMoney(record.lkrAmount),
-          links: record.links.map(({ received }) => `${formatForeign(Number(received.foreignAmount), received.currency)} (${dayOf(received.receivedDate)})`),
-          rate: rateOf(linkedSent.get(record.id)),
-          name: record.recipientName,
-          account: record.recipientAccount,
-          about: joined(record.reference, record.note),
-          group: record.group && !record.group.deletedAt ? record.group : null,
-          actions: (
-            <div className="flex flex-wrap gap-1.5">
-              {picks({ owner: "sent", id: record.id, pick: "received" }, record.links.length ? `Linked (${record.links.length})` : "Link", "Link to money received", title, "Tick everything received abroad that this payment was for.")}
-              {await slipsButton("sent", record.id, title, record.slips)}
-              {editButton("sent", record.id, "Edit money sent", title, [
-                { name: "lkrAmount", label: "Sent in LKR", value: String(Number(record.lkrAmount)), type: "number", money: true, required: true },
-                { name: "sentDate", label: "Date sent", value: dayOf(record.sentDate), type: "date", required: true },
-                { name: "recipientName", label: "Recipient", value: record.recipientName ?? "" },
-                { name: "recipientAccount", label: "Bank account", value: record.recipientAccount ?? "" },
-                { name: "reference", label: "Reference", value: record.reference ?? "" },
-                { name: "note", label: "Note", value: record.note ?? "", type: "textarea" },
-              ])}
-              {deleteButton("sent", record.id, "Delete this money sent?", [`${title} is removed from the totals, charts and rates.`, binNote], record.links.length ? [`The linked money received (${record.links.length}).`] : undefined)}
-            </div>
-          ),
-        };
-      })
-    );
+    rows = await listSent(unlinkedOnly ? { AND: [sentWhere, { links: { none: { received: { deletedAt: null } } } }] } : sentWhere, sort, paging);
   } else if (view === "received") {
     count = unlinkedOnly ? openReceived : receivedRows.length;
-    const records = await prisma.moneyReceived.findMany({
-      where: unlinkedOnly ? { AND: [receivedWhere, { links: { none: { sent: { deletedAt: null } } } }] } : receivedWhere,
-      ...paging,
-      // Amounts only compare within one currency, so they're ordered per currency.
-      orderBy: [...(sort.startsWith("amount") ? [{ currency: "asc" as const }, { foreignAmount: direction }] : [sort === "name" ? { payerName: byName } : { receivedDate: direction }]), { createdAt: "desc" }, { id: "asc" }],
-      include: { slips: liveSlips, group: true, links: { where: { sent: { deletedAt: null } }, include: { sent: true }, orderBy: { createdAt: "asc" } } },
-    });
-    rows = await Promise.all(
-      records.map(async (record) => {
-        const amountText = formatForeign(Number(record.foreignAmount), record.currency);
-        const title = `${amountText} received ${dayOf(record.receivedDate)}`;
-        return {
-          id: record.id,
-          day: dayOf(record.receivedDate),
-          amount: Number(record.foreignAmount),
-          amountText,
-          links: record.links.map(({ sent }) => `${formatMoney(sent.lkrAmount)} (${dayOf(sent.sentDate)})`),
-          rate: rateOf(linkedReceived.get(record.id)),
-          name: record.payerName,
-          account: record.payerAccount,
-          about: joined(record.reference, record.note),
-          group: record.group && !record.group.deletedAt ? record.group : null,
-          actions: (
-            <div className="flex flex-wrap gap-1.5">
-              {picks({ owner: "received", id: record.id, pick: "sent" }, record.links.length ? `Linked (${record.links.length})` : "Link", "Link to money sent", title, "Tick every LKR payment that was made for this money.")}
-              {await slipsButton("received", record.id, title, record.slips)}
-              {editButton("received", record.id, "Edit money received", title, [
-                { name: "currency", label: "Currency", value: record.currency, type: "select", options: currencyOptions, required: true },
-                { name: "foreignAmount", label: "Amount received", value: String(Number(record.foreignAmount)), type: "number", required: true },
-                { name: "receivedDate", label: "Date received", value: dayOf(record.receivedDate), type: "date", required: true },
-                { name: "payerName", label: "Received from", value: record.payerName ?? "" },
-                { name: "payerAccount", label: "Account received in", value: record.payerAccount ?? "" },
-                { name: "reference", label: "Reference", value: record.reference ?? "" },
-                { name: "note", label: "Note", value: record.note ?? "", type: "textarea" },
-              ])}
-              {deleteButton("received", record.id, "Delete this money received?", [`${title} is removed from the totals and rates.`, binNote], record.links.length ? [`The linked money sent (${record.links.length}).`] : undefined)}
-            </div>
-          ),
-        };
-      })
-    );
+    rows = await listReceived(unlinkedOnly ? { AND: [receivedWhere, { links: { none: { sent: { deletedAt: null } } } }] } : receivedWhere, sort, paging);
   }
 
   // ---- Groups: all of them, or those whose period touches the chosen days ----
   const groupCurrency = currency || "JPY";
-  const byPeriod = Boolean(searchParams.from || searchParams.to);
   const inPeriod = (row: (typeof allGroups)[number]) => (!searchParams.from || dayOf(row.toDate) >= searchParams.from) && (!searchParams.to || dayOf(row.fromDate) <= searchParams.to);
   const groups = sortGroups(
     allGroups
@@ -288,7 +175,7 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
       {(Object.keys(VIEWS) as View[]).map((key) => (
         <Link key={key} scroll={false} href={url(key === "groups" || view === "groups" ? { view: key } : { ...keep, view: key, from, to })} aria-current={view === key ? "page" : undefined} className={`btn btn-md ${view === key ? "btn-primary" : "btn-secondary"}`}>
           {VIEWS[key]}
-          {key === "groups" ? ` (${allGroups.length})` : view === "groups" ? "" : ` (${key === "sent" ? sentRows.length : receivedRows.length})`}
+          {key === "groups" ? ` (${groupCount})` : view === "groups" ? "" : ` (${key === "sent" ? sentRows.length : receivedRows.length})`}
         </Link>
       ))}
     </nav>
@@ -318,19 +205,26 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
       </select>
     </label>
   );
-  const linkText = (row: Row) => (row.links.length ? <span className="break-words">{row.links.join(", ")}</span> : <span className="text-amber-700">Not linked yet</span>);
-  const groupLink = (row: Row) =>
-    row.group ? (
-      <Link scroll={false} href={url({ view, group: row.group.id })} className="inline-block max-w-full truncate rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700 hover:underline">
-        {row.group.name}
+  const groupQuery: Record<string, string> = { ...keep, view: "groups", sort, ...(searchParams.from ? { from: searchParams.from } : {}), ...(searchParams.to ? { to: searchParams.to } : {}), };
+  const shownGroups = groups.slice((page - 1) * pageSize, page * pageSize);
+  const noGroups = allGroups.length ? "No groups match this filter." : "No groups yet. Create one above, then choose what belongs to it.";
+  const query = { ...layout, ...(view === "groups" ? groupQuery : { ...keep, view, sort, ...(unlinkedOnly ? { links: "none" } : {}), from, to }) };
+  const here = { ...query, page: String(page), pageSize: String(pageSize) };
+  const layoutSwitch = <LayoutSwitch list={list} listHref={url({ ...here, layout: "list" })} gridHref={url({ ...here, layout: "grid" })} />;
+  const actionsOf = (row: (typeof groups)[number]) => (
+    <div className="flex flex-wrap gap-1.5">
+      <Link href={groupUrl(row.id)} className="btn btn-xs btn-secondary">
+        <Eye /> View
       </Link>
-    ) : null;
-
+      {groupActions(row)}
+    </div>
+  );
   const groupsView = (
     <>
       <Card className="mb-4">
-        <form method="get" key={`${searchParams.from}|${searchParams.to}|${currency}|${search}|${sort}`} className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        <form method="get" key={`${searchParams.from}|${searchParams.to}|${currency}|${search}|${sort}|${list}`} className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-6">
           <input type="hidden" name="view" value="groups" />
+          {list ? null : <input type="hidden" name="layout" value="grid" />}
           <label className={FIELD_LABEL}>
             Period from
             <input type="date" name="from" defaultValue={searchParams.from ?? ""} className={FIELD} />
@@ -349,21 +243,77 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
         </form>
       </Card>
       <Card>
-        <ul className="grid gap-4 lg:grid-cols-2" data-testid="group-list">
-          {groups.slice((page - 1) * pageSize, page * pageSize).map((row) => {
-            const period = `${row.from} to ${row.to}`;
-            const help = `Only records dated ${period} that aren't in another group can be added.`;
+        {layoutSwitch}
+        {list ? (
+          <div className="hidden overflow-x-auto xl:block" data-testid="group-table">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className={HEAD}>
+                  <th className="px-2 py-2">Name</th>
+                  <th className="px-2 py-2">Period</th>
+                  <th className="px-2 py-2 text-right">LKR sent</th>
+                  <th className="px-2 py-2 text-right">Received</th>
+                  <th className="px-2 py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownGroups.map((row) => (
+                  <tr key={row.id} className="border-b border-slate-200 align-top">
+                    <td className="wrap-cell px-2 py-2" data-sort={row.name}>
+                      <Link href={groupUrl(row.id)} className="font-medium text-slate-900 hover:underline">
+                        {row.name}
+                      </Link>
+                      {row.note ? <span className="block text-xs text-slate-500">{row.note}</span> : null}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2" data-sort={row.from}>
+                      {row.from} to {row.to}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right" data-sort={row.lkrSent}>
+                      <span className="block font-medium">{formatMoney(row.lkrSent)}</span>
+                      <Link href={groupUrl(row.id, "sent")} className="text-xs text-slate-500 underline">
+                        {row.sentCount} sent
+                      </Link>
+                    </td>
+                    {/* Currencies can't be compared, so this sorts by one: the filter's, or yen. */}
+                    <td className="px-2 py-2 text-right" data-sort={row.received.find((entry) => entry.currency === groupCurrency)?.total ?? 0}>
+                      <span className="block font-medium">{listed(row.received) || "—"}</span>
+                      <Link href={groupUrl(row.id, "received")} className="text-xs text-slate-500 underline">
+                        {row.receivedCount} received
+                      </Link>
+                    </td>
+                    <td className="px-2 py-2">{actionsOf(row)}</td>
+                  </tr>
+                ))}
+                {!groups.length ? (
+                  <tr>
+                    <td colSpan={5} className="px-2 py-5 text-slate-600">
+                      {noGroups}
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <ul className={`grid gap-4 lg:grid-cols-2 ${list ? "xl:hidden" : ""}`} data-testid="group-list">
+          {shownGroups.map((row) => {
             return (
               <li key={row.id} className="grid min-w-0 content-start gap-3 rounded-xl border border-slate-200 p-4 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-x-3">
-                  <h3 className="min-w-0 break-words text-base font-semibold text-slate-900">{row.name}</h3>
-                  <span className="text-xs text-slate-500">{period}</span>
+                  <h3 className="min-w-0 break-words text-base font-semibold text-slate-900">
+                    <Link href={groupUrl(row.id)} className="hover:underline">
+                      {row.name}
+                    </Link>
+                  </h3>
+                  <span className="text-xs text-slate-500">
+                    {row.from} to {row.to}
+                  </span>
                 </div>
                 {row.note ? <p className="break-words text-slate-600">{row.note}</p> : null}
                 <dl className="grid gap-2 sm:grid-cols-2">
                   <div className="min-w-0">
                     <dt className="text-xs text-slate-500">
-                      <Link href={url({ view: "sent", group: row.id })} className="underline">
+                      <Link href={groupUrl(row.id, "sent")} className="underline">
                         Sent ({row.sentCount})
                       </Link>
                     </dt>
@@ -371,28 +321,18 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
                   </div>
                   <div className="min-w-0">
                     <dt className="text-xs text-slate-500">
-                      <Link href={url({ view: "received", group: row.id })} className="underline">
+                      <Link href={groupUrl(row.id, "received")} className="underline">
                         Received ({row.receivedCount})
                       </Link>
                     </dt>
                     <dd className="break-words font-semibold text-slate-900">{listed(row.received) || "—"}</dd>
                   </div>
                 </dl>
-                <div className="flex flex-wrap gap-1.5">
-                  {picks({ owner: "group", id: row.id, pick: "sent" }, "Choose sent", "Money sent in this group", row.name, help)}
-                  {picks({ owner: "group", id: row.id, pick: "received" }, "Choose received", "Money received in this group", row.name, help)}
-                  {editButton("group", row.id, "Edit group", row.name, [
-                    { name: "name", label: "Group name", value: row.name, required: true, wide: true },
-                    { name: "fromDate", label: "First day", value: row.from, type: "date", required: true },
-                    { name: "toDate", label: "Last day", value: row.to, type: "date", required: true },
-                    { name: "note", label: "Note", value: row.note ?? "", type: "textarea" },
-                  ])}
-                  {deleteButton("group", row.id, `Delete the group "${row.name}"?`, ["The group goes to the Recycle Bin and can be restored for 30 days."], [`Its ${row.sentCount} sent and ${row.receivedCount} received records. They just aren't grouped any more.`])}
-                </div>
+                {actionsOf(row)}
               </li>
             );
           })}
-          {!groups.length ? <li className="text-sm text-slate-600">{allGroups.length ? "No groups match this filter." : "No groups yet. Create one above, then choose what belongs to it."}</li> : null}
+          {!groups.length ? <li className="text-sm text-slate-600">{noGroups}</li> : null}
         </ul>
       </Card>
     </>
@@ -402,8 +342,9 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
     <>
       <Card className="mb-4">
         {/* Keyed by the filter, so a preset link also updates the fields shown here. */}
-        <form method="get" key={`${from}|${to}|${currency}|${search}|${group?.id}|${sort}`} className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <form method="get" key={`${from}|${to}|${currency}|${search}|${group?.id}|${sort}|${list}`} className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <input type="hidden" name="view" value={view} />
+          {list ? null : <input type="hidden" name="layout" value="grid" />}
           {unlinkedOnly ? <input type="hidden" name="links" value="none" /> : null}
           <label className={FIELD_LABEL}>
             From
@@ -414,17 +355,10 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
             <input type="date" name="to" defaultValue={to} className={FIELD} />
           </label>
           {currencyField}
-          <label className={FIELD_LABEL}>
+          <div className={FIELD_LABEL}>
             Show group
-            <select name="group" defaultValue={group?.id ?? ""} className={FIELD}>
-              <option value="">All records</option>
-              {allGroups.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <GroupPicker name="group" list={listMoneyGroups} initial={group && { id: group.id, name: group.name }} emptyLabel="All records" />
+          </div>
           <label className={FIELD_LABEL}>
             Search
             <input name="search" defaultValue={search} placeholder="Name, account, reference…" className={FIELD} />
@@ -532,66 +466,8 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
           </Link>
         </p>
       ) : null}
-      {/* Phones and tablets: one block per record with every figure on screen; wide screens: the table. */}
-      <ul className="grid gap-3 text-sm md:grid-cols-2 md:gap-x-6 xl:hidden" data-testid="transfer-list">
-        {rows.map((row) => (
-          <li key={row.id} className="grid min-w-0 content-start gap-2 border-b border-slate-200 pb-3">
-            <div className="flex items-start justify-between gap-3">
-              <span className="min-w-0 font-semibold text-slate-900">{row.amountText}</span>
-              <span className="shrink-0 text-xs text-slate-500">{row.day}</span>
-            </div>
-            <p className="min-w-0 text-xs text-slate-600">
-              {row.links.length ? (view === "sent" ? "For " : "Paid with ") : ""}
-              {linkText(row)}
-              {row.links.length ? ` · rate ${row.rate}` : ""}
-            </p>
-            {joined(row.name, row.account, row.about) ? <p className="break-words text-xs text-slate-600">{joined(row.name, row.account, row.about)}</p> : null}
-            {row.group ? <div className="min-w-0">{groupLink(row)}</div> : null}
-            {row.actions}
-          </li>
-        ))}
-        {!rows.length ? <li className="text-slate-600">No records match this filter.</li> : null}
-      </ul>
-      <div className="hidden overflow-x-auto xl:block">
-        <table className="min-w-full text-sm">
-          <thead>
-            <tr className={HEAD}>
-              <th className="px-2 py-2">Date</th>
-              <th className="px-2 py-2 text-right">{view === "sent" ? "LKR sent" : "Received"}</th>
-              <th className="px-2 py-2">{view === "sent" ? "Received for it" : "LKR sent for it"}</th>
-              <th className="px-2 py-2 text-right">Rate</th>
-              <th className="px-2 py-2">{view === "sent" ? "Recipient" : "Received from"}</th>
-              <th className="px-2 py-2">Reference / note</th>
-              <th className="px-2 py-2">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id} className="border-b border-slate-200 align-top">
-                <td className="whitespace-nowrap px-2 py-2">{row.day}</td>
-                <td className="whitespace-nowrap px-2 py-2 text-right font-medium" data-sort={row.amount}>{row.amountText}</td>
-                <td className="wrap-cell px-2 py-2">{linkText(row)}</td>
-                <td className="whitespace-nowrap px-2 py-2 text-right">{row.rate}</td>
-                <td className="px-2 py-2">
-                  {row.name || (row.account ? "" : "-")}
-                  {row.account ? <span className="block text-xs text-slate-500">{row.account}</span> : null}
-                </td>
-                <td className="wrap-cell px-2 py-2">
-                  {row.about || (row.group ? "" : "-")} {groupLink(row)}
-                </td>
-                <td className="px-2 py-2">{row.actions}</td>
-              </tr>
-            ))}
-            {!rows.length ? (
-              <tr>
-                <td colSpan={7} className="px-2 py-5 text-slate-600">
-                  No records match this filter.
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
+      {layoutSwitch}
+      <RecordsList list={list} kind={view === "received" ? "received" : "sent"} rows={rows} empty="No records match this filter." />
     </Card>
   );
 
@@ -604,14 +480,14 @@ export default async function MoneySentPage({ searchParams }: { searchParams: Se
         {view === "groups" ? (
           <GroupForm action={createMoneyGroup} from={`${today.slice(0, 7)}-01`} to={addDays(addMonths(`${today.slice(0, 7)}-01`, 1), -1)} />
         ) : (
-          <TransferForm action={createMoneyRecord} slips={slipApi} today={today} lastRates={lastRates} groups={allGroups.map((row) => ({ id: row.id, label: `${row.name} (${dayOf(row.fromDate)} to ${dayOf(row.toDate)})` }))} />
+          <TransferForm action={createMoneyRecord} slips={slipApi} today={today} lastRates={lastRates} groups={{ list: listMoneyGroups, create: createMoneyGroup }} />
         )}
       </Card>
       {view === "groups" ? groupsView : summary}
       {/* Again here, because the lists are a long way below the tabs at the top. */}
       {view === "groups" ? null : tabs}
       {view === "groups" ? null : recordsView}
-      <Pagination page={page} pageSize={pageSize} total={count} query={{ ...keep, view, sort, ...(unlinkedOnly ? { links: "none" } : {}), ...(view !== "groups" ? { from, to } : byPeriod ? { from: searchParams.from ?? "", to: searchParams.to ?? "" } : {}) }} />
+      <Pagination page={page} pageSize={pageSize} total={count} query={query} />
     </div>
   );
 }

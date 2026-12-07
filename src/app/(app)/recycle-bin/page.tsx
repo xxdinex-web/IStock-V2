@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
 import { Card } from "@/components/ui/card";
+import { LayoutSwitch } from "@/components/ui/layout-switch";
 import { PageHeader } from "@/components/ui/page-header";
 import { RestoreButton, RestoreIssueList } from "@/components/ui/restore-button";
 import { formatPhoneName } from "@/lib/format-item-name";
@@ -35,7 +36,7 @@ const KIND_LABELS: Record<RecycleKind, string> = {
   moneySlip: "Money slips",
 };
 
-export default async function RecycleBinPage({ searchParams }: { searchParams: { type?: string } }) {
+export default async function RecycleBinPage({ searchParams }: { searchParams: { type?: string; view?: string } }) {
   await requireUser();
   const session = await getServerSession(authOptions);
   const allowed = canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined);
@@ -51,6 +52,11 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
   }
 
   const typeFilter = KINDS.includes(searchParams.type as RecycleKind) ? (searchParams.type as RecycleKind) : null;
+  const grid = searchParams.view === "grid";
+  const url = (type: string | null, asGrid = grid) => {
+    const query = new URLSearchParams({ ...(type ? { type } : {}), ...(asGrid ? { view: "grid" } : {}) }).toString();
+    return `/recycle-bin${query ? `?${query}` : ""}`;
+  };
   const recent = { deletedAt: { not: null, gte: retentionCutoff() } };
 
   const [lots, phones, variants, models, customers, suppliers, accessories, payments, lotPayments, moneySent, moneyReceived, moneyGroups, moneySlips] = await Promise.all([
@@ -181,19 +187,20 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
       />
 
       <div className="mb-4 flex flex-wrap gap-2">
-        <a href="/recycle-bin" className={`rounded-full border px-3 py-1 text-sm ${!typeFilter ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}>
+        <a href={url(null)} className={`rounded-full border px-3 py-1 text-sm ${!typeFilter ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}>
           All ({rows.length})
         </a>
         {counts.map(({ kind, count }) => (
-          <a key={kind} href={`/recycle-bin?type=${kind}`} className={`rounded-full border px-3 py-1 text-sm ${typeFilter === kind ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}>
+          <a key={kind} href={url(kind)} className={`rounded-full border px-3 py-1 text-sm ${typeFilter === kind ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700"}`}>
             {KIND_LABELS[kind]} ({count})
           </a>
         ))}
       </div>
 
       <Card>
+        <LayoutSwitch list={!grid} listHref={url(typeFilter, false)} gridHref={url(typeFilter, true)} wideOnly={false} />
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`min-w-full text-sm ${grid ? "table-cards" : ""}`}>
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-2 py-2">Type</th>
@@ -208,8 +215,8 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
                 const left = daysLeft(row.deletedAt);
                 return (
                   <tr key={`${row.kind}-${row.id}`} id={`${row.kind}-${row.id}`} className="scroll-mt-24 border-b border-slate-200 align-top transition-colors target:bg-amber-50 target:ring-2 target:ring-inset target:ring-amber-300">
-                    <td className="whitespace-nowrap px-2 py-2 text-slate-600">{KIND_LABELS[row.kind]}</td>
-                    <td className="px-2 py-2">
+                    <td data-label="Type" className="whitespace-nowrap px-2 py-2 text-slate-600">{KIND_LABELS[row.kind]}</td>
+                    <td data-label="Item" className="px-2 py-2">
                       <p className="font-medium text-slate-900">{row.title}</p>
                       <p className="text-xs text-slate-500">{row.detail}</p>
                       {issuesByRow.get(`${row.kind}-${row.id}`)?.length ? (
@@ -218,9 +225,9 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
                         </div>
                       ) : null}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2">{row.deletedAt.toISOString().slice(0, 16).replace("T", " ")}</td>
-                    <td className={`whitespace-nowrap px-2 py-2 ${left <= 3 ? "font-medium text-red-700" : "text-slate-700"}`}>{left} day{left === 1 ? "" : "s"}</td>
-                    <td className="px-2 py-2">
+                    <td data-label="Deleted" className="whitespace-nowrap px-2 py-2">{row.deletedAt.toISOString().slice(0, 16).replace("T", " ")}</td>
+                    <td data-label="Removed in" className={`whitespace-nowrap px-2 py-2 ${left <= 3 ? "font-medium text-red-700" : "text-slate-700"}`}>{left} day{left === 1 ? "" : "s"}</td>
+                    <td data-label="Action" className="px-2 py-2">
                       {row.kind === "lot" && lotOptions.get(row.id) ? (
                         <LotRestoreDialog lotId={row.id} title={row.title} lotIssues={lotOptions.get(row.id)!.lotIssues} units={lotOptions.get(row.id)!.units} action={restoreLot} />
                       ) : (

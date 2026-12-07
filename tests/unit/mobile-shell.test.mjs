@@ -50,6 +50,14 @@ test("Back navigation and table sorting are mounted in both shells", () => {
   assert.equal((layout.match(/<TableSorter\b/g) ?? []).length, 2, "TableSorter in Full and Lite");
 });
 
+test("every page that lists records has both a list and a grid view", () => {
+  const pages = readdirSync("src", { recursive: true })
+    .map((name) => `src/${String(name).replaceAll("\\", "/")}`)
+    .filter((name) => name.endsWith(".tsx") && !name.includes("/ui-test/") && !name.endsWith("/pagination.tsx") && (/<Pagination\b/.test(read(name)) || /\/(error-log|recycle-bin)\/page\.tsx$/.test(name)));
+  assert.ok(pages.length >= 15, `only ${pages.length} found`);
+  assert.deepEqual(pages.filter((name) => !/<LayoutSwitch\b/.test(read(name)) && !/<ListControls\b[^>]*?\bview=/.test(read(name).replaceAll("=>", ""))), [], "Add <LayoutSwitch> or <ListControls view=…>");
+});
+
 test("the UI test harness is disabled in production", () => {
   assert.match(read("src/app/ui-test/layout.tsx"), /process\.env\.UI_TEST !== "1"\) notFound\(\)/);
 });

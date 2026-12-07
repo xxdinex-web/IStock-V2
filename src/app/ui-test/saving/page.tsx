@@ -21,6 +21,19 @@ async function slowTransfer(formData: FormData): Promise<{ ok: true } | { ok: fa
   if (formData.get("sent_note") === "fail") return { ok: false, error: "Refused by the harness." };
   return { ok: true };
 }
+const harnessGroups = [
+  { id: "g1", name: "December yen", from: "2026-12-01", to: "2026-12-31", note: null },
+  { id: "g2", name: "Car import", from: "2026-11-01", to: "2026-12-31", note: "Two cars" },
+];
+async function listGroups(search: string, days: string[]) {
+  "use server";
+  const fits = (group: (typeof harnessGroups)[number]) => days.every((day) => day >= group.from && day <= group.to);
+  return { ok: true as const, groups: harnessGroups.filter((group) => fits(group) && group.name.toLowerCase().includes(search.toLowerCase())), more: false };
+}
+async function createGroup(formData: FormData) {
+  "use server";
+  return { ok: true as const, group: { id: "new", name: String(formData.get("name")), from: String(formData.get("fromDate")), to: String(formData.get("toDate")), note: null } };
+}
 async function startUpload(): Promise<{ ok: false; error: string }> {
   "use server";
   return { ok: false, error: "Uploads are off in the harness." };
@@ -50,7 +63,7 @@ export default async function UiTestSavingPage({ searchParams }: { searchParams:
             <FormSaving />
             <button className="btn btn-md btn-primary" data-testid="form-save">Save form</button>
           </form>
-          <TransferForm action={slowTransfer} slips={{ start: startUpload, direct: startUpload }} today="2026-12-07" lastRates={{ JPY: 2.05 }} />
+          <TransferForm action={slowTransfer} slips={{ start: startUpload, direct: startUpload }} today="2026-12-07" lastRates={{ JPY: 2.05 }} groups={{ list: listGroups, create: createGroup }} />
           <SentChart buckets={bucketSent(rows, "2026-12-01", "2026-12-07").buckets} />
           {currencyStats(rows).filter((stats) => stats.points.length > 1).map((stats) => <RateChart key={stats.currency} stats={stats} />)}
         </div>

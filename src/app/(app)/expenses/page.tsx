@@ -31,6 +31,7 @@ const ACCESSORY_CATEGORY_ROUTES: Record<string, string> = {
 export default async function ExpensesPage({ searchParams }: { searchParams: { search?: string; page?: string; pageSize?: string; view?: string; from?: string; to?: string } }) {
   await requireUser();
   const statsView = searchParams.view === "stats";
+  const grid = searchParams.view === "grid";
   const session = await getServerSession(authOptions);
   const search = searchParams.search?.trim() || "";
   const page = parsePage(searchParams.page);
@@ -194,7 +195,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
       </Card>
 
       <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 text-sm" role="tablist" aria-label="Expenses view">
-        <Link href="/expenses" role="tab" aria-selected={!statsView} className={`rounded-lg px-3 py-1.5 ${!statsView ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>List</Link>
+        <Link href="/expenses" role="tab" aria-selected={!statsView} className={`rounded-lg px-3 py-1.5 ${!statsView ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>Records</Link>
         <Link href="/expenses?view=stats" role="tab" aria-selected={statsView} className={`rounded-lg px-3 py-1.5 ${statsView ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>Stats</Link>
       </div>
 
@@ -202,11 +203,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
         <ExpenseStats from={searchParams.from} to={searchParams.to} />
       ) : (
       <>
-      <ListControls search={search} placeholder="Search expense category or description" showViewToggle={false} />
+      <ListControls search={search} placeholder="Search expense category or description" view={grid ? "grid" : "list"} />
 
       <Card>
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`min-w-full text-sm ${grid ? "table-cards" : ""}`}>
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-2 py-2">Date</th>
@@ -221,11 +222,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
             <tbody>
               {expenses.map((expense, i) => (
                 <tr key={expense.id} className="border-b border-slate-200">
-                  <td className="px-2 py-2">{expense.expenseDate.toISOString().slice(0, 10)}</td>
-                  <td className="px-2 py-2">{expense.category}</td>
-                  <td className="px-2 py-2">{expense.description || "-"}</td>
-                  <td className="px-2 py-2">{formatMoney(Number(expense.amount))}</td>
-                  <td className="px-2 py-2">
+                  <td data-label="Date" className="px-2 py-2">{expense.expenseDate.toISOString().slice(0, 10)}</td>
+                  <td data-label="Category" className="px-2 py-2">{expense.category}</td>
+                  <td data-label="Description" className="px-2 py-2">{expense.description || "-"}</td>
+                  <td data-label="Amount" className="px-2 py-2">{formatMoney(Number(expense.amount))}</td>
+                  <td data-label="Linked item" className="px-2 py-2">
                     {expense.phone ? (
                       <EntityLink kind="phone" id={expense.phone.id}>
                         {expense.phone.imei} ({formatPhoneName(expense.phone.phoneVariant)})
@@ -238,14 +239,14 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
                       "-"
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td data-label="Receipt" className="px-2 py-2">
                     {receiptLinks[i] ? (
                       <a href={receiptLinks[i] as string} target="_blank" rel="noreferrer" className="text-slate-800 underline">View</a>
                     ) : (
                       "-"
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td data-label="Actions" className="px-2 py-2">
                     <div className="flex flex-wrap gap-1.5">
                       <EntityEditButton
                         title="Edit expense"
@@ -285,7 +286,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
           </table>
         </div>
       </Card>
-      <Pagination page={page} pageSize={pageSize} total={total} query={search ? { search } : {}} />
+      <Pagination page={page} pageSize={pageSize} total={total} query={{ ...(search ? { search } : {}), ...(grid ? { view: "grid" } : {}) }} />
       </>
       )}
     </div>

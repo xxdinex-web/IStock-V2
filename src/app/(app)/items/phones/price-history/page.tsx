@@ -19,7 +19,7 @@ import { EntityLink } from "@/components/ui/entity-link";
 import { Suspense } from "react";
 import { PriceHistoryPicker } from "@/components/items/price-history-picker";
 
-type Props = { searchParams: { search?: string; filter?: string; from?: string; to?: string; page?: string; pageSize?: string; sel?: string } };
+type Props = { searchParams: { search?: string; view?: string; filter?: string; from?: string; to?: string; page?: string; pageSize?: string; sel?: string } };
 
 type TimelineUnit = { id: string; createdAt: Date; retailPrice: unknown; wholesalePrice: unknown };
 type TimelineLog = { entityId: string; createdAt: Date; details: unknown };
@@ -83,6 +83,7 @@ export default async function PhonePriceHistoryPage({ searchParams }: Props) {
   const field: PriceField | "" = !showWholesale ? "retailPrice" : requestedField;
   const fromDate = searchParams.from?.trim() || "";
   const toDate = searchParams.to?.trim() || "";
+  const grid = searchParams.view === "grid";
   const page = parsePage(searchParams.page);
   const pageSize = parsePageSize(searchParams.pageSize);
   const sel = searchParams.sel || "";
@@ -245,14 +246,14 @@ export default async function PhonePriceHistoryPage({ searchParams }: Props) {
         filterLabel={showWholesale ? "Retail & wholesale" : undefined}
         filterOptions={showWholesale ? (Object.keys(PRICE_FIELD_LABELS) as PriceField[]).map((value) => ({ value, label: PRICE_FIELD_LABELS[value] })) : []}
         placeholder="Search IMEI, model, variant or lot"
-        showViewToggle={false}
+        view={grid ? "grid" : "list"}
         dateRange={{ from: fromDate, to: toDate }}
         preserve={{ sel }}
       />
 
       <Card>
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+          <table className={`min-w-full text-sm ${grid ? "table-cards" : ""}`}>
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-2 py-2">Date</th>
@@ -278,8 +279,8 @@ export default async function PhonePriceHistoryPage({ searchParams }: Props) {
                 const specs = phone ? formatVariantSpecs(phone.phoneVariant) : "";
                 return (
                   <tr key={log.id} className="border-b border-slate-200">
-                    <td className="whitespace-nowrap px-2 py-2">{log.createdAt.toISOString().slice(0, 16).replace("T", " ")}</td>
-                    <td className="px-2 py-2">
+                    <td data-label="Date" className="whitespace-nowrap px-2 py-2">{log.createdAt.toISOString().slice(0, 16).replace("T", " ")}</td>
+                    <td data-label="Phone" className="px-2 py-2">
                       {phone ? (
                         <>
                           <EntityLink kind="phone" id={phone.id}>
@@ -292,22 +293,22 @@ export default async function PhonePriceHistoryPage({ searchParams }: Props) {
                         <span className="text-slate-500">Deleted unit</span>
                       )}
                     </td>
-                    <td className="px-2 py-2 font-mono text-xs">{phone?.imei ?? "-"}</td>
-                    <td className="px-2 py-2">
+                    <td data-label="IMEI" className="px-2 py-2 font-mono text-xs">{phone?.imei ?? "-"}</td>
+                    <td data-label="Lot" className="px-2 py-2">
                       {phone ? <EntityLink kind="lot" id={phone.lot.id}>{phone.lot.lotNumber}</EntityLink> : "-"}
                     </td>
-                    <td className="px-2 py-2">
+                    <td data-label="Price" className="px-2 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${details.field === "retailPrice" ? "bg-sky-100 text-sky-800" : "bg-violet-100 text-violet-800"}`}>{PRICE_FIELD_LABELS[details.field]}</span>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right">{formatMoney(details.oldPrice)}</td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right font-medium">{formatMoney(details.newPrice)}</td>
-                    <td className={`whitespace-nowrap px-2 py-2 text-right ${diff > 0 ? "text-green-700" : "text-red-700"}`}>
+                    <td data-label="Old" className="whitespace-nowrap px-2 py-2 text-right">{formatMoney(details.oldPrice)}</td>
+                    <td data-label="New" className="whitespace-nowrap px-2 py-2 text-right font-medium">{formatMoney(details.newPrice)}</td>
+                    <td data-label="Change" className={`whitespace-nowrap px-2 py-2 text-right ${diff > 0 ? "text-green-700" : "text-red-700"}`}>
                       {diff > 0 ? "+" : "-"}
                       {formatMoney(Math.abs(diff))}
                       {pct !== null ? <span className="ml-1 text-xs">({diff > 0 ? "+" : ""}{pct.toFixed(1)}%)</span> : null}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2">{current !== null ? formatMoney(current) : "-"}</td>
-                    <td className="px-2 py-2">{log.user ? log.user.name || log.user.username : "-"}</td>
+                    <td data-label="Current" className="whitespace-nowrap px-2 py-2">{current !== null ? formatMoney(current) : "-"}</td>
+                    <td data-label="Changed by" className="px-2 py-2">{log.user ? log.user.name || log.user.username : "-"}</td>
                   </tr>
                 );
               })}
@@ -326,7 +327,7 @@ export default async function PhonePriceHistoryPage({ searchParams }: Props) {
         page={page}
         pageSize={pageSize}
         total={total}
-        query={{ ...(sel ? { sel } : {}), ...(search ? { search } : {}), ...(field && showWholesale ? { filter: field } : {}), ...(fromDate ? { from: fromDate } : {}), ...(toDate ? { to: toDate } : {}) }}
+        query={{ ...(sel ? { sel } : {}), ...(grid ? { view: "grid" } : {}), ...(search ? { search } : {}), ...(field && showWholesale ? { filter: field } : {}), ...(fromDate ? { from: fromDate } : {}), ...(toDate ? { to: toDate } : {}) }}
       />
     </div>
   );

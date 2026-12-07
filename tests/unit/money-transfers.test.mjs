@@ -67,6 +67,21 @@ test("received totals are per currency, yen first", () => {
   assert.deepEqual(money.totalsByCurrency([r("1", "USD", 5), r("2", "JPY", 10), r("3", "JPY", 1)]), [{ currency: "JPY", total: 11, count: 2 }, { currency: "USD", total: 5, count: 1 }]);
 });
 
+test("a group with several currencies is totalled per currency, never added together", () => {
+  const sent = (currency, lkrAmount) => ({ day: "2026-12-01", currency, foreignAmount: 0, lkrAmount });
+  const lines = money.currencyLines(
+    [{ currency: "USD", foreignAmount: 50 }, { currency: "JPY", foreignAmount: 5000 }, { currency: "JPY", foreignAmount: 1000 }],
+    [sent(money.UNLINKED, 7), sent("Other", 900), sent("JPY", 10000), sent("JPY", 2000)],
+    [{ currency: "JPY", averageRate: 2 }]
+  );
+  assert.deepEqual(lines, [
+    { currency: "JPY", received: 6000, lkrSent: 12000, rate: 2 },
+    { currency: "USD", received: 50, lkrSent: 0, rate: null },
+    { currency: "Other", received: 0, lkrSent: 900, rate: null },
+    { currency: money.UNLINKED, received: 0, lkrSent: 7, rate: null },
+  ]);
+});
+
 test("groups are ordered by name, period or amount", () => {
   const group = (name, from, lkrSent, jpy) => ({ name, from, to: from, lkrSent, received: jpy ? [{ currency: "JPY", total: jpy }] : [{ currency: "USD", total: 9999 }] });
   const groups = [group("Trip 10", "2026-01-01", 5, 100), group("trip 2", "2026-03-01", 50, 0), group("Alpha", "2026-02-01", 20, 300)];
@@ -153,8 +168,14 @@ test("slip keys: only files this feature stored can be attached", () => {
 test("every server action checks the login itself", () => {
   const source = readFileSync("src/lib/money-transfer-actions.ts", "utf8");
   const actions = source.split(/^export async function /m).slice(1);
-  assert.equal(actions.length, 10);
+  assert.equal(actions.length, 11);
   for (const action of actions) assert.match(action.split("\n").slice(0, 4).join("\n"), /await currentUser\(\)/, action.split("(")[0]);
+});
+
+test("creating a group from the record form keeps what was typed there", () => {
+  const source = readFileSync("src/lib/money-transfer-actions.ts", "utf8");
+  assert.doesNotMatch(source.split("export async function createMoneyGroup(")[1].split(/^export async function /m)[0], /^\s*(refresh|revalidatePath)\(/m);
+  assert.match(readFileSync("src/components/money-sent/group-form.tsx", "utf8"), /if \(onCreated\) onCreated\(result\.group\);\s+else router\.refresh\(\);/);
 });
 
 test("every edit and delete asks for the password, is audited in the same transaction, and nothing is erased", () => {

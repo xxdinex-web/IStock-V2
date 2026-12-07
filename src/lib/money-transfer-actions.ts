@@ -7,7 +7,7 @@ import { auditChange, diffFields, requireReauthWhen } from "@/lib/entity-guard";
 import { SIGNED_OUT, currentUser } from "@/lib/session";
 import { logAppError, summarizeFormData } from "@/lib/error-log";
 import { buildKey, fileExists, getSignedUploadUrl, uploadFile } from "@/lib/storage";
-import { DIRECT_SLIP_BYTES, dayRange, formatForeign, isSlipKey, MAX_SLIPS, parseGroupInput, parseReceivedInput, parseSentInput, SLIP_FOLDER, slipContentType, slipError, sriLankaToday } from "@/lib/money-transfers";
+import { DIRECT_SLIP_BYTES, dayRange, formatForeign, isDay, isSlipKey, MAX_SLIPS, parseGroupInput, parseReceivedInput, parseSentInput, SLIP_FOLDER, slipContentType, slipError, sriLankaToday } from "@/lib/money-transfers";
 import { formatMoney } from "@/lib/currency";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -46,6 +46,7 @@ async function guarded<T>(where: string, formData: FormData | null, run: () => P
 
 function refresh() {
   for (const path of ["/money-sent", "/dashboard", "/recycle-bin"]) revalidatePath(path);
+  revalidatePath("/money-sent/groups/[id]", "page");
 }
 
 /** Link for uploading one slip straight to storage (phone photos are often too big for the app server). */
@@ -136,19 +137,41 @@ export async function createMoneyRecord(formData: FormData): Promise<Result> {
   });
 }
 
-export async function createMoneyGroup(formData: FormData): Promise<Result> {
+export type GroupPick = { id: string; name: string; from: string; to: string; note: string | null };
+const groupPick = (row: { id: string; name: string; fromDate: Date; toDate: Date; note: string | null }): GroupPick => ({ id: row.id, name: row.name, from: dayOf(row.fromDate), to: dayOf(row.toDate), note: row.note });
+
+export async function createMoneyGroup(formData: FormData): Promise<{ ok: true; group: GroupPick } | { ok: false; error: string }> {
   const user = await currentUser();
   if (!user) return SIGNED_OUT;
   const parsed = parseGroupInput((name) => formData.get(name));
   if (!parsed.ok) return parsed;
   return guarded("createMoneyGroup", formData, async () => {
-    try {
-      await prisma.moneyGroup.create({ data: { ...parsed.data, fromDate: new Date(parsed.data.fromDate), toDate: new Date(parsed.data.toDate), submissionKey: submissionKeyOf(formData), createdById: user.id } });
-    } catch (error) {
-      if (!isDuplicate(error)) throw error; // the same form twice: already saved
-    }
-    refresh();
-    return { ok: true as const };
+    const submissionKey = submissionKeyOf(formData);
+    const group = await prisma.moneyGroup.create({ data: { ...parsed.data, fromDate: new Date(parsed.data.fromDate), toDate: new Date(parsed.data.toDate), submissionKey, createdById: user.id } }).catch((error) => {
+      if (!isDuplicate(error) || !submissionKey) throw error;
+      return prisma.moneyGroup.findUniqueOrThrow({ where: { submissionKey } }); // the same form twice: already saved
+    });
+    // No refresh(): it rebuilds the page, and that would empty the record form this can be opened from.
+    return { ok: true as const, group: groupPick(group) };
+  });
+}
+
+/** Groups for the popup that chooses one, latest first. With `days`, only those whose period covers them all. */
+export async function listMoneyGroups(search: string, days: string[]): Promise<{ ok: true; groups: GroupPick[]; more: boolean } | { ok: false; error: string }> {
+  if (!(await currentUser())) return SIGNED_OUT;
+  return guarded("listMoneyGroups", null, async () => {
+    const contains = { contains: String(search ?? "").trim().slice(0, 100), mode: "insensitive" as const };
+    const sorted = (Array.isArray(days) ? days : []).filter(isDay).sort();
+    const rows = await prisma.moneyGroup.findMany({
+      where: {
+        deletedAt: null,
+        ...(contains.contains ? { OR: [{ name: contains }, { note: contains }] } : {}),
+        ...(sorted.length ? { fromDate: { lte: new Date(sorted[0]) }, toDate: { gte: new Date(sorted[sorted.length - 1]) } } : {}),
+      },
+      orderBy: [{ fromDate: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+      take: PICK_LIMIT + 1,
+    });
+    return { ok: true as const, groups: rows.slice(0, PICK_LIMIT).map(groupPick), more: rows.length > PICK_LIMIT };
   });
 }
 

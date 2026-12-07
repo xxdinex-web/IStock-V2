@@ -228,7 +228,7 @@ export const TUTORIALS: Tutorial[] = [
     steps: [
       { title: "Record money", body: "Choose Both at once, Sent only or Received only. With both, type the two amounts, or one amount and the rate; they are saved as two records linked to each other." },
       { title: "Link them", body: "Press Link on any record and tick what belongs to it. One payment can cover several receipts, and one receipt can be paid in several parts. Not linked yet shows what is still open." },
-      { title: "Group them", body: "On the Groups tab, create a group with a name and its first and last day, then choose the sent and received records that belong to it. Order groups by name, period or amount." },
+      { title: "Group them", body: "Choose a group while recording money, or create one right there in the popup. On the Groups tab you can also add records that already exist. Press View on a group to see its totals per currency and everything in it." },
       { title: "Attach the slips", body: "Add photos or PDFs of the bank slips (up to 10 per record) in the form, or later with the Slips button in the list." },
       { title: "Read the rates", body: "Everything linked together gives one rate: all its LKR ÷ all its foreign currency. Volatility is how much that rate typically moves: 0.5% is calm, several percent means the rate is jumping." },
       { title: "Fix a mistake", body: "Every edit and delete needs your password and is listed on the Audit page. Deleted records stay in the Recycle Bin for 30 days and can't be cleared by hand." },

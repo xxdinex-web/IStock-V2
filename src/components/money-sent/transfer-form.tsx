@@ -6,17 +6,17 @@ import { ArrowLeftRight, ArrowDownLeft, Send } from "lucide-react";
 import toast from "react-hot-toast";
 import type { ActionResult } from "@/components/ui/editable-row";
 import { useSavingTransition } from "@/components/ui/saving";
+import { INPUT, LABEL, newKey } from "@/components/money-sent/fields";
+import { GroupPicker } from "@/components/money-sent/group-picker";
 import { SlipPicker } from "@/components/money-sent/slip-picker";
 import { attachSlips, SlipError, type SlipApi } from "@/components/money-sent/slip-upload";
 import { formatMoney } from "@/lib/currency";
+import type { createMoneyGroup, listMoneyGroups } from "@/lib/money-transfer-actions";
 import { CURRENCIES, formatForeign, formatRate } from "@/lib/money-transfers";
 
-export const LABEL = "grid min-w-0 content-start gap-1 text-sm text-slate-700";
-export const INPUT = "w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2";
 /** A rate this far from the previous one is more often a typo than the market. */
 const ODD_RATE = 0.1;
 
-export const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const rateFrom = (lkr: string, foreign: string) => (Number(lkr) > 0 && Number(foreign) > 0 ? String(Number((Number(lkr) / Number(foreign)).toFixed(6))) : "");
 const lkrFrom = (rate: string, foreign: string) => (Number(rate) > 0 && Number(foreign) > 0 ? (Number(rate) * Number(foreign)).toFixed(2) : "");
 
@@ -41,7 +41,7 @@ function Side({ title, files, onFiles, children }: { title: string; files: File[
 }
 
 /** Record money received abroad, LKR sent in Sri Lanka, or both (linked). */
-export function TransferForm({ action, slips, today, lastRates, groups = [] }: { action: (formData: FormData) => Promise<ActionResult>; slips: SlipApi; today: string; lastRates: Record<string, number>; groups?: { id: string; label: string }[] }) {
+export function TransferForm({ action, slips, today, lastRates, groups }: { action: (formData: FormData) => Promise<ActionResult>; slips: SlipApi; today: string; lastRates: Record<string, number>; groups: { list: typeof listMoneyGroups; create: typeof createMoneyGroup } }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("both");
   const [currency, setCurrency] = useState("JPY");
@@ -221,19 +221,11 @@ export function TransferForm({ action, slips, today, lastRates, groups = [] }: {
           </Side>
         ) : null}
       </div>
-      {groups.length ? (
-        <label className={`${LABEL} sm:max-w-md`}>
-          Group (optional)
-          <select name="groupId" defaultValue="" className={INPUT}>
-            <option value="">No group</option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
+      <div className={`${LABEL} sm:max-w-md`}>
+        Group (optional)
+        {/* Keyed, so it's empty again after a save like the other fields. */}
+        <GroupPicker key={submissionKey} name="groupId" list={groups.list} create={groups.create} dayFields={["receivedDate", "sentDate"]} />
+      </div>
       {error ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p> : null}
       <button disabled={pending} className="btn btn-md btn-primary">
         {pending ? "Saving…" : mode === "both" ? "Save both" : mode === "sent" ? "Save money sent" : "Save money received"}

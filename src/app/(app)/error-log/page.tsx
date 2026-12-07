@@ -5,13 +5,14 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canViewCost } from "@/lib/rbac";
 import { Card } from "@/components/ui/card";
+import { LayoutSwitch } from "@/components/ui/layout-switch";
 import { PageHeader } from "@/components/ui/page-header";
 import { APP_ERROR_ACTION, type AppErrorDetails } from "@/lib/error-log";
 import { ErrorResolveButton } from "@/components/ui/error-resolve-button";
 
 type Filter = "open" | "resolved" | "all";
 
-export default async function ErrorLogPage({ searchParams }: { searchParams: { status?: string } }) {
+export default async function ErrorLogPage({ searchParams }: { searchParams: { status?: string; view?: string } }) {
   await requireUser();
   const session = await getServerSession(authOptions);
   if (!canViewCost(session?.user?.role as "admin" | "manager" | "staff" | undefined)) {
@@ -43,6 +44,36 @@ export default async function ErrorLogPage({ searchParams }: { searchParams: { s
   }
   const openCount = entries.filter((entry) => !entry.info.resolvedAt).length;
 
+  const list = searchParams.view !== "grid";
+  const url = (status: Filter, asList = list) => {
+    const query = new URLSearchParams({ ...(status === "open" ? {} : { status }), ...(asList ? {} : { view: "grid" }) }).toString();
+    return `/error-log${query ? `?${query}` : ""}`;
+  };
+  const kindBadge = (latest: (typeof visible)[number]) => <span className={`rounded-full px-2 py-0.5 font-medium ${latest.entityType === "server-action" ? "bg-red-50 text-red-800" : latest.entityType === "page" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{latest.entityType}</span>;
+  const technical = (group: typeof visible) => {
+    const info = group[0].info;
+    return (
+        <details className="group">
+          <summary className="cursor-pointer text-sm text-slate-600">Details for developers</summary>
+          <div className="mt-2 grid gap-2 pb-2">
+            {info.input ? (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Submitted data</p>
+                <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(info.input, null, 2)}</pre>
+              </div>
+            ) : null}
+            {info.stack || info.extra ? (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Technical</p>
+                <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{[info.name ? `${info.name}: ${info.message}` : info.message, info.stack, info.extra ? JSON.stringify(info.extra, null, 2) : null, info.digest ? `digest: ${info.digest}` : null, info.userAgent ? `browser: ${info.userAgent}` : null, info.appVersion ? `version: ${info.appVersion}` : null].filter(Boolean).join("\n\n")}</pre>
+              </div>
+            ) : null}
+            {group.length > 1 ? <p className="text-xs text-slate-500">Occurrences: {group.map((entry) => entry.createdAt.toISOString().slice(5, 16).replace("T", " ")).join(", ")}</p> : null}
+          </div>
+        </details>
+    );
+  };
+
   const tabs: { id: Filter; label: string }[] = [
     { id: "open", label: `Open (${openCount})` },
     { id: "resolved", label: `Resolved (${entries.length - openCount})` },
@@ -65,7 +96,7 @@ export default async function ErrorLogPage({ searchParams }: { searchParams: { s
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-1 rounded-xl border border-slate-200 bg-white p-1">
           {tabs.map((tab) => (
-            <a key={tab.id} href={tab.id === "open" ? "/error-log" : `/error-log?status=${tab.id}`} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${filter === tab.id ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+            <a key={tab.id} href={url(tab.id)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${filter === tab.id ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
               {tab.label}
             </a>
           ))}
@@ -80,7 +111,54 @@ export default async function ErrorLogPage({ searchParams }: { searchParams: { s
           <p className="text-sm text-slate-600">{filter === "open" ? "No open errors. 🎉" : "Nothing here."}</p>
         </Card>
       ) : (
-        <div className="grid gap-3">
+        <>
+        <LayoutSwitch list={list} listHref={url(filter, true)} gridHref={url(filter, false)} />
+        {list ? (
+          <Card className="hidden xl:block">
+            <div className="overflow-x-auto" data-testid="error-table">
+              <table className="w-full table-fixed text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <th className="w-36 px-2 py-2">Last (UTC)</th>
+                    <th className="w-28 px-2 py-2">Type</th>
+                    <th className="px-2 py-2">Problem</th>
+                    <th className="w-20 px-2 py-2 text-right">Times</th>
+                    <th className="w-32 px-2 py-2">Person</th>
+                    <th className="w-44 px-2 py-2">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from(groups.values()).map((group) => {
+                    const latest = group[0];
+                    const info = latest.info;
+                    return (
+                      <tr key={latest.id} className="border-b border-slate-200 align-top">
+                        <td className="px-2 py-2">{latest.createdAt.toISOString().replace("T", " ").slice(0, 16)}</td>
+                        <td className="px-2 py-2 text-xs">{kindBadge(latest)}</td>
+                        <td className="break-words px-2 py-2" data-sort={info.message}>
+                          <p className="font-medium text-slate-900">{info.message}</p>
+                          <p className="mb-1 text-xs text-slate-500">
+                            <span className="font-mono">{info.where}</span>
+                            {info.route ? ` · ${info.route}` : ""}
+                            {info.resolvedAt ? ` · resolved by ${info.resolvedBy}` : ""}
+                          </p>
+                          {info.resolutionNote ? <p className="mb-1 text-xs text-emerald-800">Note: {info.resolutionNote}</p> : null}
+                          {technical(group)}
+                        </td>
+                        <td className="px-2 py-2 text-right">{group.length}</td>
+                        <td className="break-words px-2 py-2">{latest.user ? latest.user.name || latest.user.username : "-"}</td>
+                        <td className="px-2 py-2">
+                          <ErrorResolveButton ids={group.map((entry) => entry.id)} resolved={Boolean(info.resolvedAt)} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        ) : null}
+        <div className={`grid gap-3 ${list ? "xl:hidden" : "xl:grid-cols-2"}`} data-testid="error-cards">
           {Array.from(groups.values()).map((group) => {
             const latest = group[0];
             const info = latest.info;
@@ -89,7 +167,7 @@ export default async function ErrorLogPage({ searchParams }: { searchParams: { s
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-4 py-3">
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className={`rounded-full px-2 py-0.5 font-medium ${latest.entityType === "server-action" ? "bg-red-50 text-red-800" : latest.entityType === "page" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{latest.entityType}</span>
+                      {kindBadge(latest)}
                       <span className="font-mono">{info.where}</span>
                       {group.length > 1 ? <span className="rounded-full bg-slate-900 px-2 py-0.5 font-medium text-white">×{group.length}</span> : null}
                       {info.resolvedAt ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">resolved by {info.resolvedBy}</span> : null}
@@ -106,28 +184,12 @@ export default async function ErrorLogPage({ searchParams }: { searchParams: { s
                   </div>
                   <ErrorResolveButton ids={group.map((entry) => entry.id)} resolved={Boolean(info.resolvedAt)} />
                 </div>
-                <details className="group px-4 py-2">
-                  <summary className="cursor-pointer text-sm text-slate-600">Details for developers</summary>
-                  <div className="mt-2 grid gap-2 pb-2">
-                    {info.input ? (
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Submitted data</p>
-                        <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(info.input, null, 2)}</pre>
-                      </div>
-                    ) : null}
-                    {info.stack || info.extra ? (
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Technical</p>
-                        <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{[info.name ? `${info.name}: ${info.message}` : info.message, info.stack, info.extra ? JSON.stringify(info.extra, null, 2) : null, info.digest ? `digest: ${info.digest}` : null, info.userAgent ? `browser: ${info.userAgent}` : null, info.appVersion ? `version: ${info.appVersion}` : null].filter(Boolean).join("\n\n")}</pre>
-                      </div>
-                    ) : null}
-                    {group.length > 1 ? <p className="text-xs text-slate-500">Occurrences: {group.map((entry) => entry.createdAt.toISOString().slice(5, 16).replace("T", " ")).join(", ")}</p> : null}
-                  </div>
-                </details>
+                <div className="px-4 py-2">{technical(group)}</div>
               </Card>
             );
           })}
         </div>
+        </>
       )}
     </div>
   );

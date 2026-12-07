@@ -366,3 +366,49 @@ label,
     print-color-adjust: exact;
   }
 }
+
+/* Grid view of a table: the same rows drawn as cards, each cell with its column name (data-label)
+   in front. Cells without a label (the "nothing here" row) use the full width. */
+.table-cards,
+.table-cards > tbody > tr,
+.table-cards > tbody > tr > td {
+  display: block;
+}
+.table-cards > thead {
+  display: none;
+}
+.table-cards > tbody {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+}
+.table-cards > tbody > tr {
+  border-width: 1px;
+  border-radius: 0.75rem;
+  padding: 0.5rem;
+}
+.overflow-x-auto > .table-cards > tbody > tr > td {
+  position: relative;
+  min-height: 2rem;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  white-space: normal;
+}
+.overflow-x-auto > .table-cards > tbody > tr > td[data-label] {
+  padding-left: 7rem;
+}
+.table-cards > tbody > tr > td[data-label]::before {
+  content: attr(data-label);
+  position: absolute;
+  left: 0.5rem;
+  top: 0.4rem;
+  width: 6rem;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: #64748b;
+}
+.dark .table-cards > tbody > tr > td[data-label]::before {
+  color: #94a3b8;
+}
