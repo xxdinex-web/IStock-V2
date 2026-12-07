@@ -111,11 +111,11 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
     const sensitive = changes.filter((change) => change.field === "amount" || change.field === "expenseDate");
     const guard = await requireReauthWhen(formData, sensitive.length > 0);
     if (!guard.ok) return guard;
-    await prisma.expense.update({ where: { id }, data: { ...next, expenseDate: new Date(next.expenseDate) } });
-    if (sensitive.length) {
-      const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "Expense", id, actor?.user?.id, { changes });
-    }
+    const actor = await getServerSession(authOptions);
+    await prisma.$transaction([
+      prisma.expense.update({ where: { id }, data: { ...next, expenseDate: new Date(next.expenseDate) } }),
+      ...(sensitive.length ? [auditChange("SensitiveEdit", "Expense", id, actor?.user?.id, { changes })] : []),
+    ]);
     revalidatePath("/expenses");
     return { ok: true };
   }
@@ -128,9 +128,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
     const id = String(formData.get("id") || "");
     const expense = await prisma.expense.findUnique({ where: { id } });
     if (!expense) return { ok: false, error: "Expense not found." };
-    await prisma.expense.delete({ where: { id } });
     const actor = await getServerSession(authOptions);
-    await auditChange("SensitiveDelete", "Expense", id, actor?.user?.id, { category: expense.category, amount: Number(expense.amount), date: expense.expenseDate.toISOString().slice(0, 10), phoneId: expense.phoneId, accessoryId: expense.accessoryId });
+    const audit = auditChange("SensitiveDelete", "Expense", id, actor?.user?.id, { category: expense.category, amount: Number(expense.amount), date: expense.expenseDate.toISOString().slice(0, 10), phoneId: expense.phoneId, accessoryId: expense.accessoryId, description: expense.description });
+    await prisma.$transaction([prisma.expense.delete({ where: { id } }), audit]);
     revalidatePath("/expenses");
     revalidatePath("/reports");
     return { ok: true };
@@ -274,7 +274,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: { s
                               ? `It stops counting toward the cost breakdown of ${expense.accessory.name}.`
                               : "It isn't linked to any item.",
                           receiptLinks[i] ? "The attached receipt is no longer reachable from the app." : "No receipt is attached.",
-                          "This is permanent (expenses don't go to the Recycle Bin) and is recorded in the activity log.",
+                          "This is permanent (expenses don't go to the Recycle Bin) and is recorded on the Audit page for 30 days.",
                         ]}
                       />
                     </div>

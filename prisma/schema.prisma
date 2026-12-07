@@ -496,9 +496,8 @@ model AuditLog {
   @@index([action])
 }
 
-/// Money paid out in Sri Lanka (LKR) against foreign currency received abroad. The exchange rate
-/// is always lkrAmount / foreignAmount, so it isn't stored. Not an expense: it's a currency swap
-/// and never enters the P&L.
+/// No longer used: replaced by MoneySent / MoneyReceived / MoneyLink below, which its rows were copied
+/// to. Kept so that migration didn't have to delete anything.
 model MoneyTransfer {
   id               String    @id @default(cuid())
   /// Generated once per opened form; a retried or doubled submit can't save twice.
@@ -532,4 +531,105 @@ model MoneyTransferSlip {
   createdAt       DateTime      @default(now())
 
   @@index([moneyTransferId])
+}
+
+/// Money paid out in Sri Lanka, in LKR. What was received abroad for it is a MoneyReceived; the two
+/// are joined many-to-many by MoneyLink, and the exchange rate comes from everything linked together
+/// (see linkedSets in src/lib/money-transfers.ts). Not an expense: it never enters the P&L.
+model MoneySent {
+  id               String      @id @default(cuid())
+  /// Generated once per opened form; a retried or doubled submit can't save twice.
+  submissionKey    String?     @unique
+  sentDate         DateTime
+  lkrAmount        Decimal
+  recipientName    String?
+  recipientAccount String?
+  reference        String?
+  note             String?
+  group            MoneyGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupId          String?
+  createdById      String?
+  /// Soft delete: sits in the Recycle Bin for 30 days and no longer counts in totals.
+  deletedAt        DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  links MoneyLink[]
+  slips MoneySlip[]
+
+  @@index([sentDate])
+  @@index([groupId])
+}
+
+/// Foreign currency received abroad.
+model MoneyReceived {
+  id            String      @id @default(cuid())
+  submissionKey String?     @unique
+  receivedDate  DateTime
+  /// ISO code, one of CURRENCIES in src/lib/money-transfers.ts
+  currency      String
+  foreignAmount Decimal
+  payerName     String?
+  payerAccount  String?
+  reference     String?
+  note          String?
+  group         MoneyGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupId       String?
+  createdById   String?
+  deletedAt     DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  links MoneyLink[]
+  slips MoneySlip[]
+
+  @@index([receivedDate])
+  @@index([groupId])
+}
+
+/// Which money sent belongs to which money received. Kept while either side is in the Recycle Bin,
+/// so restoring a record also brings back its links.
+model MoneyLink {
+  id         String        @id @default(cuid())
+  sent       MoneySent     @relation(fields: [sentId], references: [id], onDelete: Cascade)
+  sentId     String
+  received   MoneyReceived @relation(fields: [receivedId], references: [id], onDelete: Cascade)
+  receivedId String
+  createdAt  DateTime      @default(now())
+
+  @@unique([sentId, receivedId])
+  @@index([receivedId])
+}
+
+/// A named period holding money sent and received. Every member's date lies inside the period.
+model MoneyGroup {
+  id            String    @id @default(cuid())
+  submissionKey String?   @unique
+  name          String
+  fromDate      DateTime
+  toDate        DateTime
+  note          String?
+  createdById   String?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sent     MoneySent[]
+  received MoneyReceived[]
+}
+
+/// Bank slip of one MoneySent or one MoneyReceived.
+model MoneySlip {
+  id         String         @id @default(cuid())
+  sent       MoneySent?     @relation(fields: [sentId], references: [id], onDelete: Cascade)
+  sentId     String?
+  received   MoneyReceived? @relation(fields: [receivedId], references: [id], onDelete: Cascade)
+  receivedId String?
+  fileUrl    String
+  fileName   String
+  deletedAt  DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([sentId])
+  @@index([receivedId])
 }

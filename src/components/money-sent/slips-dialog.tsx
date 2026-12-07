@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExternalLink, Paperclip } from "lucide-react";
 import type { ActionResult } from "@/components/ui/editable-row";
-import { ConfirmActionButton } from "@/components/ui/confirm-action-button";
+import { PasswordConfirmDialog } from "@/components/ui/password-confirm-dialog";
 import { Modal, modalButton } from "@/components/ui/modal";
 import { useSavingTransition } from "@/components/ui/saving";
 import { SlipPicker } from "@/components/money-sent/slip-picker";
@@ -13,8 +13,8 @@ import { MAX_SLIPS } from "@/lib/money-transfers";
 
 type Action = (formData: FormData) => Promise<ActionResult>;
 
-/** View, add and remove the slips of one saved transfer. */
-export function SlipsDialog({ transferId, title, slips, api, addAction, removeAction }: { transferId: string; title: string; slips: { id: string; name: string; url: string }[]; api: SlipApi; addAction: Action; removeAction: Action }) {
+/** View, add and remove the slips of one saved record. */
+export function SlipsDialog({ kind, id, title, slips, api, username, addAction, removeAction }: { kind: "sent" | "received"; id: string; username?: string; title: string; slips: { id: string; name: string; url: string }[]; api: SlipApi; addAction: Action; removeAction: Action }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -25,7 +25,8 @@ export function SlipsDialog({ transferId, title, slips, api, addAction, removeAc
     setError(null);
     startSaving(async () => {
       const formData = new FormData();
-      formData.set("id", transferId);
+      formData.set("kind", kind);
+      formData.set("id", id);
       try {
         await attachSlips(formData, files, api);
         const result = await addAction(formData);
@@ -76,7 +77,7 @@ export function SlipsDialog({ transferId, title, slips, api, addAction, removeAc
                       <span className="min-w-0 truncate">{slip.name}</span>
                       <ExternalLink className="size-3.5 shrink-0" />
                     </a>
-                    <ConfirmActionButton label="Remove" title="Remove this slip?" message={`${slip.name} will no longer be attached to this transfer.`} confirmLabel="Remove" fields={{ slipId: slip.id }} action={removeAction} className="btn btn-xs btn-danger" />
+                    <PasswordConfirmDialog label="Remove" title="Remove this slip?" message={`${slip.name} goes to the Recycle Bin, where it can be restored for 30 days.`} confirmLabel="Remove" username={username} fields={{ slipId: slip.id }} action={removeAction} />
                   </li>
                 ))}
               </ul>

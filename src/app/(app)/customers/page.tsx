@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/currency";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { checkReauth } from "@/lib/reauth";
+import { auditChange } from "@/lib/entity-guard";
 import { EntityDeleteButton } from "@/components/ui/entity-editor";
 import { CustomerEditDialog } from "@/components/customers/customer-edit-dialog";
 import type { ActionResult } from "@/components/ui/editable-row";
@@ -83,14 +84,17 @@ export default async function CustomersPage({ searchParams }: Props) {
 
   async function deleteCustomer(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentUser())) return SIGNED_OUT;
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
     const check = await checkReauth(formData);
     if (!check.ok) return check;
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing customer." };
     // Soft delete: past sales keep their customer; the record is purged after 30 days
     // only if nothing references it any more (see src/lib/purge.ts).
-    await prisma.customer.update({ where: { id }, data: { deletedAt: new Date() } });
+    const customer = await prisma.customer.findFirst({ where: { id, deletedAt: null }, select: { name: true } });
+    if (!customer) return { ok: false, error: "This customer no longer exists." };
+    await prisma.$transaction([prisma.customer.update({ where: { id }, data: { deletedAt: new Date() } }), auditChange("SensitiveDelete", "Customer", id, user.id, { record: customer.name })]);
     revalidatePath("/customers");
     return { ok: true };
   }

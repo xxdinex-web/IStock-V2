@@ -8,7 +8,7 @@ const GROUPS: { title: string; ids: string[] }[] = [
   { title: "Getting started", ids: ["dashboard", "help"] },
   { title: "Stock", ids: ["lots", "lot", "phones", "variant", "catalog", "priceHistory", "accessories"] },
   { title: "Selling", ids: ["sales", "sale", "quotations", "quotation", "returns", "customers", "customer"] },
-  { title: "Money & admin", ids: ["suppliers", "expenses", "taxPayments", "reports", "recycleBin", "settings"] },
+  { title: "Money & admin", ids: ["suppliers", "expenses", "moneySent", "taxPayments", "reports", "recycleBin", "audit", "settings"] },
 ];
 
 const FAQ: { q: string; a: string }[] = [
@@ -17,7 +17,7 @@ const FAQ: { q: string; a: string }[] = [
   { q: "I deleted something by mistake.", a: "Open the Recycle Bin (admins and managers). Anything deleted in the last 30 days can be restored. If something blocks the restore, the item shows what and links you to it." },
   { q: "Can I reuse the IMEI of a deleted phone?", a: "Yes. IMEIs only have to be unique among active units, so a deleted unit's IMEI can be registered again." },
   { q: "Why can't I see costs or profit?", a: "Costs, margins, profit and reports are only shown to admins and managers. Ask an admin to change your role in Settings if you need them." },
-  { q: "What can I edit or delete, and when is a password needed?", a: "Almost everything has Edit and Delete buttons. Everyday details (names, contacts, notes, categories) change straight away. Sensitive values — amounts, prices, dates of payments and expenses, lot number/supplier — show a Review changes step with every before → after value and need your password. Deleting always lists the consequences first; sensitive records also need your password, and records that history depends on (e.g. a lot with sold units, a converted quotation) explain why they can't be deleted. Sensitive edits and deletes are recorded in the activity log." },
+  { q: "What can I edit or delete, and when is a password needed?", a: "Almost everything has Edit and Delete buttons. Everyday details (names, contacts, notes, categories) change straight away. Sensitive values — amounts, prices, dates of payments and expenses, lot number/supplier — show a Review changes step with every before → after value and need your password. Deleting always lists the consequences first; sensitive records also need your password, and records that history depends on (e.g. a lot with sold units, a converted quotation) explain why they can't be deleted. Sensitive edits and deletes are listed on the Audit page for 30 days." },
   { q: "Why does it ask for my password?", a: "Destructive or retroactive actions — deleting a lot or customer, editing a unit's cost after its lot has shipped — ask you to confirm it's you." },
   { q: "How do I move a variant to the right model?", a: "Open the variant (click it on the Phones page), press Edit and choose a different Phone model. Its units move with it." },
   { q: "What is the Lite version?", a: "A simpler, phone-first way to use the app: a bottom tab bar (Home, Stock, Sell, Quotes, More), a Lite home with today's numbers and big shortcuts, and a quick stock check that searches by model, color, storage or IMEI. Switch with “Switch to Lite version” in the menu (and back with “Switch to Full version” under More). Your choice is remembered on that device." },

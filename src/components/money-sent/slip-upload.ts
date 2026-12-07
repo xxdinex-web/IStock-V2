@@ -32,10 +32,10 @@ async function uploadOne(file: File, api: SlipApi): Promise<string> {
   return key;
 }
 
-/** Uploads the files and adds them to the form as slipKey / slipName pairs. */
-export async function attachSlips(formData: FormData, files: File[], api: SlipApi) {
+/** Uploads the files and adds them to the form as slipKey / slipName pairs (with a prefix when the form has two sets). */
+export async function attachSlips(formData: FormData, files: File[], api: SlipApi, prefix = "") {
   for (const file of files) {
-    formData.append("slipKey", await uploadOne(file, api));
-    formData.append("slipName", file.name);
+    formData.append(`${prefix}slipKey`, await uploadOne(file, api));
+    formData.append(`${prefix}slipName`, file.name);
   }
 }

@@ -23,7 +23,7 @@ import { compareSizes } from "@/lib/variant-specs";
 import { formatPhoneName, formatVariantSpecs } from "@/lib/format-item-name";
 import { TabPanels } from "@/components/ui/tab-panels";
 import { UnitEditButton, UnitEditProvider, type EditableUnit } from "@/components/items/unit-edit";
-import { editPhoneUnit } from "@/lib/phone-units";
+import { editPhoneUnit, softDeletePhone } from "@/lib/phone-units";
 import { findImeiOwner } from "@/lib/imei";
 import { createPhoneExpense, expenseCategories, listPhoneExpenses } from "@/lib/unit-expenses";
 import { GradeBadge, PriceMissing, SpecChips, StatusPill } from "@/components/ui/spec-chips";
@@ -199,14 +199,16 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function deleteModel(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentUser())) return SIGNED_OUT;
-    return softDeletePhoneModel(String(formData.get("id") || ""));
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
+    return softDeletePhoneModel(String(formData.get("id") || ""), user.id);
   }
 
   async function deleteVariant(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentUser())) return SIGNED_OUT;
-    return deletePhoneVariant(String(formData.get("id") || ""));
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
+    return deletePhoneVariant(String(formData.get("id") || ""), user.id);
   }
 
   async function createPhoneUnit(formData: FormData) {
@@ -303,10 +305,8 @@ export default async function PhonesPage({ searchParams }: Props) {
 
   async function archivePhone(formData: FormData) {
     "use server";
-    await requireUser();
-    const id = String(formData.get("id") || "");
-    if (!id) return;
-    await prisma.phone.update({ where: { id }, data: { deletedAt: new Date() } });
+    const user = await requireUser();
+    await softDeletePhone(String(formData.get("id") || ""), user.id);
     revalidatePath("/items/phones");
   }
 

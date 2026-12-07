@@ -3,16 +3,16 @@
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { EXPENSE_OTHER_COLOR, EXPENSE_SERIES_COLORS } from "@/lib/chart-colors";
 import { formatCompact, formatMoney } from "@/lib/currency";
-import { CHART_CURRENCIES, dayLabel, formatRate, type CurrencyStats, type SentBucket } from "@/lib/money-transfers";
+import { CHART_CURRENCIES, dayLabel, formatRate, UNLINKED, type CurrencyStats, type SentBucket } from "@/lib/money-transfers";
 
 // Color belongs to the currency, not its rank: yen stays blue whatever is filtered.
-const colorOf = (currency: string) => EXPENSE_SERIES_COLORS[CHART_CURRENCIES.indexOf(currency)] ?? EXPENSE_OTHER_COLOR;
+const colorOf = (currency: string) => currency === UNLINKED ? "#cbd5e1" : EXPENSE_SERIES_COLORS[CHART_CURRENCIES.indexOf(currency)] ?? EXPENSE_OTHER_COLOR;
 const TICK = { fill: "#898781", fontSize: 11 };
 const GRID = "rgba(148,163,184,0.25)";
 
-/** LKR sent per day/week/month, split by the currency received. */
+/** LKR sent per day/week/month, split by the currency received for it. */
 export function SentChart({ buckets }: { buckets: SentBucket[] }) {
-  const series = [...CHART_CURRENCIES, "Other"].filter((currency) => buckets.some((bucket) => Number(bucket[currency] ?? 0) > 0));
+  const series = [...CHART_CURRENCIES, "Other", UNLINKED].filter((currency) => buckets.some((bucket) => Number(bucket[currency] ?? 0) > 0));
   if (!series.length) return <p className="py-10 text-center text-sm text-slate-500">No money sent in this period.</p>;
   return (
     <div>
@@ -30,7 +30,7 @@ export function SentChart({ buckets }: { buckets: SentBucket[] }) {
                 return (
                   <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 shadow-lg">
                     <p className="font-semibold">{bucket.label}</p>
-                    <p className="mb-1">{formatMoney(bucket.total)} · {bucket.count} transfer{bucket.count === 1 ? "" : "s"}</p>
+                    <p className="mb-1">{formatMoney(bucket.total)} · {bucket.count} payment{bucket.count === 1 ? "" : "s"}</p>
                     {series.filter((currency) => Number(bucket[currency] ?? 0) > 0).map((currency) => (
                       <p key={currency} className="flex items-center justify-between gap-4">
                         <span className="flex items-center gap-1.5"><span className="inline-block size-2 rounded-sm" style={{ background: colorOf(currency) }} />{currency}</span>

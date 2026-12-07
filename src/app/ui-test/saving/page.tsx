@@ -18,7 +18,7 @@ async function slowTransfer(formData: FormData): Promise<{ ok: true } | { ok: fa
   "use server";
   counts.transfer += 1;
   await wait(1200);
-  if (formData.get("note") === "fail") return { ok: false, error: "Refused by the harness." };
+  if (formData.get("sent_note") === "fail") return { ok: false, error: "Refused by the harness." };
   return { ok: true };
 }
 async function startUpload(): Promise<{ ok: false; error: string }> {

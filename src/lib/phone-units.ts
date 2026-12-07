@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { findImeiOwner } from "@/lib/imei";
 import { checkReauth } from "@/lib/reauth";
+import { auditChange, diffFields } from "@/lib/entity-guard";
 import { priceChangeLogs } from "@/lib/price-history";
 import { recomputeLotPayments } from "@/lib/lots";
 
@@ -104,14 +105,23 @@ export async function editPhoneUnit(formData: FormData, actor: { userId?: string
   await prisma.$transaction(async (tx) => {
     await tx.phone.update({ where: { id }, data });
     if (priceLogs.length) await tx.auditLog.createMany({ data: priceLogs });
+    const changes = [
+      ...diffFields(phone, Object.fromEntries((["imei", "purchasePrice", "tagCost", "batteryCost", "phoneVariantId"] as const).filter((key) => key in data).map((key) => [key, data[key]]))),
+      ...(lotMove ? [{ field: "lot", before: lotMove.fromNumber, after: lotMove.toNumber }] : []),
+    ];
+    if (changes.length) await auditChange("SensitiveEdit", "Phone", id, actor.userId, { record: phone.imei, changes }, tx);
     if (lotMove) {
       // Both lots' goods cost changed — recompute what's owed and the payment status.
       await recomputeLotPayments(lotMove.from, tx);
       await recomputeLotPayments(lotMove.to, tx);
-      await tx.auditLog.create({
-        data: { action: "SensitiveEdit", entityType: "Phone", entityId: id, userId: actor.userId ?? null, details: { field: "lot", imei: phone.imei, from: lotMove.fromNumber, to: lotMove.toNumber, fromLotId: lotMove.from, toLotId: lotMove.to } },
-      });
     }
   });
   return { ok: true };
+}
+
+/** To the Recycle Bin. Does nothing if the unit is already there. */
+export async function softDeletePhone(id: string, userId: string) {
+  const phone = await prisma.phone.findFirst({ where: { id, deletedAt: null }, select: { imei: true, status: true, lot: { select: { lotNumber: true } } } });
+  if (!phone) return;
+  await prisma.$transaction([prisma.phone.update({ where: { id }, data: { deletedAt: new Date() } }), auditChange("Delete", "Phone", id, userId, { record: phone.imei, status: phone.status, lot: phone.lot.lotNumber })]);
 }

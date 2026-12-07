@@ -57,14 +57,14 @@ export async function deleteQuotationAction(formData: FormData): Promise<Result>
     const reauth = await checkReauth(formData);
     if (!reauth.ok) return reauth;
   }
-  await prisma.quotation.delete({ where: { id } }); // its line items cascade
-  await auditChange(converted ? "SensitiveDelete" : "Delete", "Quotation", id, session.user.id, {
+  const audit = auditChange(converted ? "SensitiveDelete" : "Delete", "Quotation", id, session.user.id, {
     quoteNumber: quotation.quoteNumber,
     status: quotation.status,
     total: Number(quotation.totalAmount),
     convertedSale: quotation.convertedSale?.saleNumber ?? null,
     items: quotation.items.map((item) => ({ description: item.description, quantity: item.quantity, unitPrice: String(item.unitPrice) })),
   });
+  await prisma.$transaction([prisma.quotation.delete({ where: { id } }), audit]); // its line items cascade
   revalidatePath("/quotations");
   if (quotation.convertedSale) revalidatePath(`/sales/${quotation.convertedSale.id}`);
   return { ok: true };

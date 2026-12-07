@@ -93,11 +93,11 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
     const sensitive = changes.filter((change) => change.field === "amount" || change.field === "paidDate");
     const guard = await requireReauthWhen(formData, sensitive.length > 0);
     if (!guard.ok) return guard;
-    await prisma.taxPayment.update({ where: { id }, data: { ...next, paidDate: new Date(next.paidDate) } });
-    if (sensitive.length) {
-      const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "TaxPayment", id, actor?.user?.id, { changes });
-    }
+    const actor = await getServerSession(authOptions);
+    await prisma.$transaction([
+      prisma.taxPayment.update({ where: { id }, data: { ...next, paidDate: new Date(next.paidDate) } }),
+      ...(sensitive.length ? [auditChange("SensitiveEdit", "TaxPayment", id, actor?.user?.id, { changes })] : []),
+    ]);
     revalidatePath("/tax-payments");
     return { ok: true };
   }
@@ -110,9 +110,9 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
     const id = String(formData.get("id") || "");
     const payment = await prisma.taxPayment.findUnique({ where: { id } });
     if (!payment) return { ok: false, error: "Tax payment not found." };
-    await prisma.taxPayment.delete({ where: { id } });
     const actor = await getServerSession(authOptions);
-    await auditChange("SensitiveDelete", "TaxPayment", id, actor?.user?.id, { period: payment.period, amount: Number(payment.amount), paidDate: payment.paidDate.toISOString().slice(0, 10) });
+    const audit = auditChange("SensitiveDelete", "TaxPayment", id, actor?.user?.id, { period: payment.period, amount: Number(payment.amount), paidDate: payment.paidDate.toISOString().slice(0, 10), note: payment.note });
+    await prisma.$transaction([prisma.taxPayment.delete({ where: { id } }), audit]);
     revalidatePath("/tax-payments");
     revalidatePath("/reports");
     return { ok: true };
@@ -218,7 +218,7 @@ export default async function TaxPaymentsPage({ searchParams }: { searchParams: 
                         consequences={[
                           `${formatMoney(Number(payment.amount))} paid on ${payment.paidDate.toISOString().slice(0, 10)} is removed from tax totals and the Reports P&L.`,
                           payment.receipts.length ? `Its ${payment.receipts.length} attached receipt${payment.receipts.length === 1 ? " is" : "s are"} deleted with it.` : "No receipts are attached.",
-                          "This is permanent (tax payments don't go to the Recycle Bin) and is recorded in the activity log.",
+                          "This is permanent (tax payments don't go to the Recycle Bin) and is recorded on the Audit page for 30 days.",
                         ]}
                       />
                     </div>

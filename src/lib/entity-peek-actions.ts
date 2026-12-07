@@ -339,11 +339,11 @@ export async function updateEntityAction(formData: FormData): Promise<Result> {
       const costChanges = diffFields({ defaultTagCost: current.defaultTagCost, defaultBatteryCost: current.defaultBatteryCost }, costs);
       const guard = await requireReauthWhen(formData, costChanges.length > 0);
       if (!guard.ok) return guard;
-      await prisma.phoneVariant.update({
+      const update = prisma.phoneVariant.update({
         where: { id },
         data: { ...specs, screenSize: optional(formData, "screenSize"), processor: optional(formData, "processor"), camera: optional(formData, "camera"), battery: optional(formData, "battery"), ...costs },
       });
-      if (costChanges.length) await auditChange("SensitiveEdit", "PhoneVariant", id, actor.userId, { changes: costChanges });
+      await prisma.$transaction([update, ...(costChanges.length ? [auditChange("SensitiveEdit", "PhoneVariant", id, actor.userId, { changes: costChanges })] : [])]);
       revalidatePath("/items/phones");
       revalidatePath(`/items/phones/variants/${id}`);
       revalidatePath("/items/phone-catalog");
@@ -359,8 +359,8 @@ export async function updateEntityAction(formData: FormData): Promise<Result> {
       const priceChanges = diffFields({ purchasePrice: current.purchasePrice, wholesalePrice: current.wholesalePrice, retailPrice: current.retailPrice }, prices);
       const guard = await requireReauthWhen(formData, priceChanges.length > 0);
       if (!guard.ok) return guard;
-      await prisma.accessory.update({ where: { id }, data: { name: text(formData, "name"), sku, lowStockThreshold: Number(text(formData, "lowStockThreshold") || 0), notes: optional(formData, "notes"), ...prices } });
-      if (priceChanges.length) await auditChange("SensitiveEdit", "Accessory", id, actor.userId, { changes: priceChanges });
+      const update = prisma.accessory.update({ where: { id }, data: { name: text(formData, "name"), sku, lowStockThreshold: Number(text(formData, "lowStockThreshold") || 0), notes: optional(formData, "notes"), ...prices } });
+      await prisma.$transaction([update, ...(priceChanges.length ? [auditChange("SensitiveEdit", "Accessory", id, actor.userId, { changes: priceChanges })] : [])]);
       revalidatePath("/items/chargers");
       revalidatePath("/items/cables");
       revalidatePath("/items/handsfree");
@@ -377,8 +377,7 @@ export async function updateEntityAction(formData: FormData): Promise<Result> {
       const guard = await requireReauthWhen(formData, sensitive.length > 0);
       if (!guard.ok) return guard;
       if (next.lotNumber !== current.lotNumber && (await prisma.lot.findUnique({ where: { lotNumber: next.lotNumber }, select: { id: true } }))) return { ok: false, error: `Lot number ${next.lotNumber} is already used.` };
-      await prisma.lot.update({ where: { id }, data: { ...next, purchaseDate: new Date(next.purchaseDate) } });
-      if (sensitive.length) await auditChange("SensitiveEdit", "Lot", id, actor.userId, { changes });
+      await prisma.$transaction([prisma.lot.update({ where: { id }, data: { ...next, purchaseDate: new Date(next.purchaseDate) } }), ...(sensitive.length ? [auditChange("SensitiveEdit", "Lot", id, actor.userId, { changes })] : [])]);
       revalidatePath("/lots");
       revalidatePath(`/lots/${id}`);
       break;

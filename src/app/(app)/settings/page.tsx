@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { Prisma, UserRole } from "@prisma/client";
 import { requireAdmin, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { auditChange, diffFields } from "@/lib/entity-guard";
 import { authOptions } from "@/lib/auth";
 import { canManageUsers } from "@/lib/rbac";
 import { PageHeader } from "@/components/ui/page-header";
@@ -44,9 +45,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
   const isAdmin = canManageUsers(session?.user?.role as "admin" | "manager" | "staff" | undefined);
   const currentUserId = session?.user?.id;
 
-  const [users, auditLogs, lastImportLog] = await Promise.all([
+  const [users, lastImportLog] = await Promise.all([
     prisma.user.findMany({ orderBy: { createdAt: "desc" } }),
-    prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 20, include: { user: true } }),
     prisma.auditLog.findFirst({ where: { action: "BackupImport" }, orderBy: { createdAt: "desc" } }),
   ]);
 
@@ -87,7 +87,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
 
   async function createUser(formData: FormData) {
     "use server";
-    await requireAdmin();
+    const admin = await requireAdmin();
 
     const name = String(formData.get("name") || "").trim() || null;
     const username = String(formData.get("username") || "").trim();
@@ -103,7 +103,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     const passwordHash = await bcrypt.hash(password, 10);
 
     try {
-      await prisma.user.create({ data: { name, username, email, passwordHash, role } });
+      await prisma.$transaction(async (tx) => {
+        const created = await tx.user.create({ data: { name, username, email, passwordHash, role } });
+        await auditChange("SensitiveEdit", "User", created.id, admin.id, { record: username, changes: [{ field: "role", before: "", after: role }] }, tx);
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         redirect("/settings?userError=That username or email is already in use.");
@@ -130,7 +133,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
       redirect("/settings?userError=You cannot remove your own admin access or disable your own account.");
     }
 
-    await prisma.user.update({ where: { id }, data: { role, isActive } });
+    const target = await prisma.user.findUnique({ where: { id }, select: { username: true, role: true, isActive: true } });
+    if (!target) return;
+    const changes = diffFields(target, { role, isActive });
+    await prisma.$transaction([prisma.user.update({ where: { id }, data: { role, isActive } }), ...(changes.length ? [auditChange("SensitiveEdit", "User", id, admin.id, { record: target.username, changes })] : [])]);
     revalidatePath("/settings");
     revalidatePath("/dashboard");
   }
@@ -196,11 +202,11 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
     <div>
       <PageHeader
         title="Settings"
-        subtitle="Users, audit logs, and backup operations"
+        subtitle="Users, passwords, and backup operations"
         help={
           <p>
-            Manage who can log in and what they can do, change your own password, back up or restore the whole database,
-            and review a log of recent system actions. Most of this section is read-only unless you&apos;re an admin.
+            Manage who can log in and what they can do, change your own password, and back up or restore the whole database.
+            What was changed or deleted, and by whom, is on the Audit page. Most of this section is read-only unless you&apos;re an admin.
           </p>
         }
       />
@@ -469,44 +475,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Se
           ) : null}
         </Card>
       </div>
-
-      <Card className="mt-4">
-        <h2 className="mb-3 flex items-center gap-1.5 text-lg font-semibold">
-          Recent Audit Logs
-          <InfoHelp size="sm" title="Recent Audit Logs">
-            A running record of sensitive actions — password resets, changes, and backup imports — with who did them and when.
-          </InfoHelp>
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <th className="px-2 py-2">When</th>
-                <th className="px-2 py-2">Action</th>
-                <th className="px-2 py-2">Entity</th>
-                <th className="px-2 py-2">User</th>
-              </tr>
-            </thead>
-            <tbody>
-              {auditLogs.map((log) => (
-                <tr key={log.id} className="border-b border-slate-200">
-                  <td className="px-2 py-2">{log.createdAt.toISOString().slice(0, 19).replace("T", " ")}</td>
-                  <td className="px-2 py-2">{log.action}</td>
-                  <td className="px-2 py-2">{log.entityType}</td>
-                  <td className="px-2 py-2">{log.user?.username || "system"}</td>
-                </tr>
-              ))}
-              {!auditLogs.length ? (
-                <tr>
-                  <td className="px-2 py-4 text-slate-600" colSpan={4}>
-                    No audit logs yet.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </Card>
     </div>
   );
 }

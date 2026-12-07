@@ -140,8 +140,9 @@ export async function AccessoryCategoryPage({
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing item." };
     const actor = await getServerSession(authOptions);
-    await prisma.accessory.update({ where: { id }, data: { deletedAt: new Date() } });
-    await auditChange("Delete", "Accessory", id, actor?.user?.id, {});
+    const item = await prisma.accessory.findFirst({ where: { id, deletedAt: null }, select: { name: true, sku: true, quantity: true } });
+    if (!item) return { ok: false, error: "This item no longer exists." };
+    await prisma.$transaction([prisma.accessory.update({ where: { id }, data: { deletedAt: new Date() } }), auditChange("Delete", "Accessory", id, actor?.user?.id, { record: item.name, sku: item.sku, quantity: item.quantity })]);
     revalidatePath(route);
     revalidatePath("/recycle-bin");
     return { ok: true };
@@ -169,7 +170,7 @@ export async function AccessoryCategoryPage({
     if (!guard.ok) return guard;
     if (sku !== current.sku && (await prisma.accessory.findUnique({ where: { sku }, select: { id: true } }))) return { ok: false, error: `SKU ${sku} is already used by another item.` };
 
-    await prisma.accessory.update({
+    const update = prisma.accessory.update({
       where: { id },
       data: {
         name,
@@ -179,10 +180,7 @@ export async function AccessoryCategoryPage({
         ...prices,
       },
     });
-    if (priceChanges.length) {
-      const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "Accessory", id, actor?.user?.id, { changes: priceChanges });
-    }
+    await prisma.$transaction([update, ...(priceChanges.length ? [auditChange("SensitiveEdit", "Accessory", id, user.id, { changes: priceChanges })] : [])]);
 
     revalidatePath(route);
     return { ok: true };

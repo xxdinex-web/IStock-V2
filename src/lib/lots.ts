@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { auditChange } from "@/lib/entity-guard";
 import { formatMoney } from "@/lib/currency";
 import { formatPhoneName } from "@/lib/format-item-name";
 
@@ -10,7 +11,7 @@ import { formatPhoneName } from "@/lib/format-item-name";
  * so it can be reused; records are purged after the retention window (src/lib/purge.ts), except
  * units still referenced by a sale, which stay soft-deleted.
  */
-export async function softDeleteLot(id: string, options: { cascade?: boolean } = {}): Promise<{ ok: true; units: number } | { ok: false; error: string }> {
+export async function softDeleteLot(id: string, userId: string | undefined, options: { cascade?: boolean } = {}): Promise<{ ok: true; units: number } | { ok: false; error: string }> {
   const lot = await prisma.lot.findUnique({ where: { id }, select: { id: true, lotNumber: true, deletedAt: true } });
   if (!lot || lot.deletedAt) return { ok: false, error: "Lot not found." };
 
@@ -20,10 +21,13 @@ export async function softDeleteLot(id: string, options: { cascade?: boolean } =
   }
 
   const now = new Date();
-  const [units] = await prisma.$transaction([
-    prisma.phone.updateMany({ where: { lotId: id, deletedAt: null }, data: { deletedAt: now } }),
-    prisma.lot.update({ where: { id }, data: { deletedAt: now, lotNumber: `${lot.lotNumber} [deleted ${now.getTime()}]` } }),
-  ]);
+  const impact = await lotDeleteImpact(id);
+  const units = await prisma.$transaction(async (tx) => {
+    const phones = await tx.phone.updateMany({ where: { lotId: id, deletedAt: null }, data: { deletedAt: now } });
+    await tx.lot.update({ where: { id }, data: { deletedAt: now, lotNumber: `${lot.lotNumber} [deleted ${now.getTime()}]` } });
+    await auditChange("SensitiveDelete", "Lot", id, userId, { record: lot.lotNumber, cascade: Boolean(options.cascade), units: phones.count, soldUnits: impact?.sold ?? 0, deleted: impact?.deleted ?? [], kept: impact?.kept ?? [] }, tx);
+    return phones;
+  });
   return { ok: true, units: units.count };
 }
 

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { auditChange } from "@/lib/entity-guard";
 import { formatMoney } from "@/lib/currency";
 import { formatPhoneName } from "@/lib/format-item-name";
 
@@ -52,32 +53,31 @@ export function returnDeleteImpact(ret: ReturnWithItems): { blocked: string | nu
   }
   if (ret.returnInvoice) consequences.push(`Credit note ${ret.returnInvoice.creditNoteNumber} (${formatMoney(ret.returnInvoice.totalCredit)}) is removed — refund totals in reports and the dashboard drop by that amount.`);
   consequences.push("Lot return-rate and damage stats no longer count this return.");
-  consequences.push("This can't be restored from the Recycle Bin; a full copy is kept in the audit log.");
+  consequences.push("This can't be restored from the Recycle Bin; a full copy is kept on the Audit page for 30 days.");
   return { blocked: problems.length ? `This return can't be deleted: ${problems.join(" ")}` : null, consequences };
 }
 
 /** Undo + delete in one transaction. Re-checks the rules against live data. */
-export async function deleteReturn(id: string): Promise<{ ok: true; snapshot: unknown } | { ok: false; error: string }> {
+export async function deleteReturn(id: string, userId: string | undefined): Promise<{ ok: true } | { ok: false; error: string }> {
   const ret = await loadReturn(id);
   if (!ret) return { ok: false, error: "Return not found — it may already be deleted." };
   const impact = returnDeleteImpact(ret);
   if (impact.blocked) return { ok: false, error: impact.blocked };
+  const deleted = {
+    returnNumber: ret.returnNumber,
+    saleNumber: ret.sale.saleNumber,
+    returnDate: ret.returnDate,
+    reason: ret.reason,
+    creditNote: ret.returnInvoice ? { number: ret.returnInvoice.creditNoteNumber, totalCredit: String(ret.returnInvoice.totalCredit) } : null,
+    items: ret.items.map((item) => ({ saleItemId: item.saleItemId, phoneId: item.phoneId, imei: item.phone?.imei ?? null, accessoryId: item.accessoryId, quantity: item.quantity, condition: item.condition, lineAmount: String(item.lineAmount), notes: item.notes })),
+  };
   await prisma.$transaction(async (tx) => {
     for (const item of ret.items) {
       if (item.phoneId) await tx.phone.update({ where: { id: item.phoneId }, data: { status: "Sold" } });
       else if (item.accessoryId) await tx.accessory.update({ where: { id: item.accessoryId }, data: { quantity: { decrement: item.quantity }, soldQuantity: { increment: item.quantity } } });
     }
     await tx.return.delete({ where: { id } }); // items + credit note cascade
+    await auditChange("SensitiveDelete", "Return", id, userId, { record: ret.returnNumber, deleted }, tx);
   });
-  return {
-    ok: true,
-    snapshot: {
-      returnNumber: ret.returnNumber,
-      saleNumber: ret.sale.saleNumber,
-      returnDate: ret.returnDate,
-      reason: ret.reason,
-      creditNote: ret.returnInvoice ? { number: ret.returnInvoice.creditNoteNumber, totalCredit: String(ret.returnInvoice.totalCredit) } : null,
-      items: ret.items.map((item) => ({ saleItemId: item.saleItemId, phoneId: item.phoneId, imei: item.phone?.imei ?? null, accessoryId: item.accessoryId, quantity: item.quantity, condition: item.condition, lineAmount: String(item.lineAmount), notes: item.notes })),
-    },
-  };
+  return { ok: true };
 }

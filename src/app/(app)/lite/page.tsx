@@ -44,7 +44,7 @@ export default async function LiteHomePage() {
     { href: "/returns", label: "Returns", hint: "Take an item back", icon: RotateCcw },
     { href: "/suppliers", label: "Suppliers", hint: "Lots, owed & stats", icon: Truck },
     { href: "/expenses", label: "Expenses", hint: "Record & see stats", icon: Receipt },
-    { href: "/money-sent", label: "Money sent", hint: "LKR sent & slips", icon: Send },
+    { href: "/money-sent", label: "Money sent & received", hint: "Payments, links & slips", icon: Send },
     { href: "/dashboard", label: "Full dashboard", hint: "Charts, lots, owed", icon: LayoutDashboard },
     { href: "/reports", label: "Reports", hint: "Profit & breakdowns", icon: BarChart3 },
   ];

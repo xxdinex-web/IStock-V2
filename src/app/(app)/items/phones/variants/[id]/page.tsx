@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { SIGNED_OUT, currentUser, requireUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { auditChange, diffFields } from "@/lib/entity-guard";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
 import { Card } from "@/components/ui/card";
@@ -64,7 +65,10 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
     const placement = await checkVariantPlacement(params.id, phoneModelId, specs.variantName);
     if (!placement.ok) return placement;
 
-    await prisma.phoneVariant.update({
+    // Staff don't see the cost fields, so their saves must leave the stored costs alone.
+    const costs = canViewCost(user.role) && formData.has("defaultTagCost") ? { defaultTagCost: Number(formData.get("defaultTagCost") || 0), defaultBatteryCost: Number(formData.get("defaultBatteryCost") || 0) } : {};
+    const costChanges = diffFields(current, costs);
+    const update = prisma.phoneVariant.update({
       where: { id: params.id },
       data: {
         phoneModelId,
@@ -78,12 +82,10 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
         os: String(formData.get("os") || "").trim() || null,
         networkType: String(formData.get("networkType") || "").trim() || null,
         battery: String(formData.get("battery") || "").trim() || null,
-        // Staff don't see the cost fields, so their saves must leave the stored costs alone.
-        ...(canViewCost(user.role) && formData.has("defaultTagCost")
-          ? { defaultTagCost: Number(formData.get("defaultTagCost") || 0), defaultBatteryCost: Number(formData.get("defaultBatteryCost") || 0) }
-          : {}),
+        ...costs,
       },
     });
+    await prisma.$transaction([update, ...(costChanges.length ? [auditChange("SensitiveEdit", "PhoneVariant", params.id, user.id, { changes: costChanges })] : [])]);
 
     revalidatePath(`/items/phones/variants/${params.id}`);
     revalidatePath("/items/phones");
@@ -94,8 +96,9 @@ export default async function PhoneVariantDetailPage({ params }: { params: { id:
 
   async function deleteVariant(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentUser())) return SIGNED_OUT;
-    return deletePhoneVariant(String(formData.get("id") || ""));
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
+    return deletePhoneVariant(String(formData.get("id") || ""), user.id);
   }
 
   const statusCounts = variant.phones.reduce<Record<string, number>>((acc, phone) => {

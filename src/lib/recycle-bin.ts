@@ -6,7 +6,7 @@ import { formatMoney } from "@/lib/currency";
 import { recomputeInvoicePayments } from "@/lib/payments";
 import { recomputeLotPayments } from "@/lib/lots";
 
-export type RecycleKind = "lot" | "phone" | "variant" | "model" | "customer" | "supplier" | "accessory" | "payment" | "lotPayment" | "moneyTransfer";
+export type RecycleKind = "lot" | "phone" | "variant" | "model" | "customer" | "supplier" | "accessory" | "payment" | "lotPayment" | "moneySent" | "moneyReceived" | "moneyGroup" | "moneySlip";
 
 /**
  * A reason a restore can't (fully) go ahead. "block" stops the restore; "warn" lets it
@@ -200,6 +200,14 @@ export async function checkRestore(kind: RecycleKind, id: string): Promise<Resto
       }
       return [];
     }
+    case "moneySlip": {
+      const slip = await prisma.moneySlip.findUnique({ where: { id }, include: { sent: { select: { id: true, deletedAt: true } }, received: { select: { id: true, deletedAt: true } } } });
+      if (!slip?.deletedAt) return [{ level: "block", message: "This slip is no longer in the recycle bin." }];
+      const kind = slip.sent ? ("moneySent" as const) : ("moneyReceived" as const);
+      const owner = slip.sent ?? slip.received;
+      if (!owner?.deletedAt) return [];
+      return [{ level: "block", message: "The record it belongs to is deleted — restore that first.", href: binAnchor(kind, owner.id), linkLabel: "Go to the record" }];
+    }
     default:
       return [];
   }
@@ -259,8 +267,17 @@ async function performRestore(kind: RecycleKind, id: string, issues: RestoreIssu
     case "accessory":
       await prisma.accessory.update({ where: { id }, data: { deletedAt: null } });
       return undefined;
-    case "moneyTransfer":
-      await prisma.moneyTransfer.update({ where: { id }, data: { deletedAt: null } });
+    case "moneySent":
+      await prisma.moneySent.update({ where: { id }, data: { deletedAt: null } });
+      return undefined;
+    case "moneyReceived":
+      await prisma.moneyReceived.update({ where: { id }, data: { deletedAt: null } });
+      return undefined;
+    case "moneyGroup":
+      await prisma.moneyGroup.update({ where: { id }, data: { deletedAt: null } });
+      return undefined;
+    case "moneySlip":
+      await prisma.moneySlip.update({ where: { id }, data: { deletedAt: null } });
       return undefined;
     case "payment": {
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id } });

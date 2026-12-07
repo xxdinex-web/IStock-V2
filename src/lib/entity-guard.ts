@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { checkReauth } from "@/lib/reauth";
 
@@ -22,6 +23,10 @@ const sameValue = (a: unknown, b: unknown) => {
   const left = normalize(a);
   const right = normalize(b);
   if (left === right) return true;
+  // Only amounts may differ in writing ("5" = "5.00"). For text that would hide a real change, such as
+  // an account number going from 00123 to 123.
+  const isNumber = (value: unknown) => typeof value === "number" || (typeof value === "object" && value !== null && "toFixed" in value);
+  if (!isNumber(a) && !isNumber(b)) return false;
   const ln = Number(left);
   const rn = Number(right);
   return left !== "" && right !== "" && Number.isFinite(ln) && Number.isFinite(rn) && Math.abs(ln - rn) < 0.005;
@@ -40,12 +45,17 @@ export async function requireReauthWhen(formData: FormData, needed: boolean): Pr
   return checkReauth(formData);
 }
 
-export async function auditChange(
+/**
+ * Writes the audit row. Put it in the same transaction as the change it describes, so neither can be
+ * saved without the other: `prisma.$transaction([change, auditChange(…)])`, or pass the transaction as `db`.
+ */
+export function auditChange(
   action: "SensitiveEdit" | "SensitiveDelete" | "Delete",
   entityType: string,
   entityId: string,
   userId: string | undefined,
-  details: Record<string, unknown>
+  details: Record<string, unknown>,
+  db: Prisma.TransactionClient = prisma
 ) {
-  await prisma.auditLog.create({ data: { action, entityType, entityId, userId: userId || null, details: details as object } });
+  return db.auditLog.create({ data: { action, entityType, entityId, userId: userId || null, details: details as object } });
 }

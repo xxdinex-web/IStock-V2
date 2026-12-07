@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { auditChange } from "@/lib/entity-guard";
 import { buildVariantName, normalizeColor, normalizeRam, normalizeStorage } from "@/lib/variant-specs";
 
 export type VariantSpecInput = {
@@ -47,7 +48,7 @@ export async function createOrRestorePhoneVariant(raw: VariantSpecInput) {
  * Soft-deletes a variant. Refused while it still has live units (anything not sold or
  * written off), so stock can never silently disappear from the catalog.
  */
-export async function deletePhoneVariant(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function deletePhoneVariant(id: string, userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!id) return { ok: false, error: "Missing variant." };
   const activeUnits = await prisma.phone.count({
     where: { phoneVariantId: id, deletedAt: null, status: { notIn: ["Sold", "WrittenOff"] } },
@@ -59,7 +60,12 @@ export async function deletePhoneVariant(id: string): Promise<{ ok: true } | { o
     };
   }
 
-  await prisma.phoneVariant.update({ where: { id }, data: { deletedAt: new Date() } });
+  const variant = await prisma.phoneVariant.findFirst({ where: { id, deletedAt: null }, include: { phoneModel: true } });
+  if (!variant) return { ok: false, error: "This variant no longer exists." };
+  await prisma.$transaction([
+    prisma.phoneVariant.update({ where: { id }, data: { deletedAt: new Date() } }),
+    auditChange("Delete", "PhoneVariant", id, userId, { record: `${variant.phoneModel.brand} ${variant.phoneModel.modelName} ${variant.variantName}` }),
+  ]);
 
   revalidatePath("/items/phones");
   revalidatePath("/items/phone-catalog");
@@ -74,7 +80,7 @@ export async function deletePhoneVariant(id: string): Promise<{ ok: true } | { o
  * model from the Recycle Bin brings them back too). Refused while any of its variants still
  * has live units, so stock never silently disappears.
  */
-export async function softDeletePhoneModel(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function softDeletePhoneModel(id: string, userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const model = await prisma.phoneModel.findUnique({ where: { id }, select: { deletedAt: true, brand: true, modelName: true } });
   if (!model || model.deletedAt) return { ok: false, error: "Model not found." };
   const activeUnits = await prisma.phone.count({
@@ -90,6 +96,7 @@ export async function softDeletePhoneModel(id: string): Promise<{ ok: true } | {
   await prisma.$transaction([
     prisma.phoneVariant.updateMany({ where: { phoneModelId: id, deletedAt: null }, data: { deletedAt: now } }),
     prisma.phoneModel.update({ where: { id }, data: { deletedAt: now } }),
+    auditChange("Delete", "PhoneModel", id, userId, { record: `${model.brand} ${model.modelName}` }),
   ]);
   for (const path of ["/items/phones", "/items/phone-catalog", "/dashboard", "/lots", "/quotations", "/recycle-bin"]) revalidatePath(path);
   return { ok: true };

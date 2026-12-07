@@ -15,7 +15,7 @@ import { ifMoneyTables } from "@/lib/money-transfer-data";
 import { formatForeign } from "@/lib/money-transfers";
 import { LotRestoreDialog } from "@/components/ui/lot-restore-dialog";
 
-const KINDS: RecycleKind[] = ["lot", "phone", "variant", "model", "customer", "supplier", "accessory", "payment", "lotPayment", "moneyTransfer"];
+const KINDS: RecycleKind[] = ["lot", "phone", "variant", "model", "customer", "supplier", "accessory", "payment", "lotPayment", "moneySent", "moneyReceived", "moneyGroup", "moneySlip"];
 
 type Row = { kind: RecycleKind; id: string; title: string; detail: string; deletedAt: Date };
 
@@ -29,7 +29,10 @@ const KIND_LABELS: Record<RecycleKind, string> = {
   accessory: "Accessories",
   payment: "Customer payments",
   lotPayment: "Supplier payments",
-  moneyTransfer: "Money sent",
+  moneySent: "Money sent",
+  moneyReceived: "Money received",
+  moneyGroup: "Money groups",
+  moneySlip: "Money slips",
 };
 
 export default async function RecycleBinPage({ searchParams }: { searchParams: { type?: string } }) {
@@ -50,7 +53,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
   const typeFilter = KINDS.includes(searchParams.type as RecycleKind) ? (searchParams.type as RecycleKind) : null;
   const recent = { deletedAt: { not: null, gte: retentionCutoff() } };
 
-  const [lots, phones, variants, models, customers, suppliers, accessories, payments, lotPayments, moneyTransfers] = await Promise.all([
+  const [lots, phones, variants, models, customers, suppliers, accessories, payments, lotPayments, moneySent, moneyReceived, moneyGroups, moneySlips] = await Promise.all([
     prisma.lot.findMany({ where: recent, include: { supplier: true, _count: { select: { phones: true } } } }),
     prisma.phone.findMany({ where: recent, include: { lot: true, phoneVariant: { include: { phoneModel: true } } } }),
     prisma.phoneVariant.findMany({ where: recent, include: { phoneModel: true } }),
@@ -60,7 +63,10 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
     prisma.accessory.findMany({ where: recent }),
     prisma.payment.findMany({ where: recent, include: { invoice: { select: { invoiceNumber: true, sale: { select: { saleNumber: true, customer: { select: { name: true } } } } } } } }),
     prisma.lotPayment.findMany({ where: recent, include: { lot: { select: { lotNumber: true, supplier: { select: { name: true } } } } } }),
-    ifMoneyTables(prisma.moneyTransfer.findMany({ where: recent, include: { _count: { select: { slips: true } } } }), []),
+    ifMoneyTables(prisma.moneySent.findMany({ where: recent, include: { _count: { select: { slips: true, links: true } } } }), []),
+    ifMoneyTables(prisma.moneyReceived.findMany({ where: recent, include: { _count: { select: { slips: true, links: true } } } }), []),
+    ifMoneyTables(prisma.moneyGroup.findMany({ where: recent, include: { _count: { select: { sent: true, received: true } } } }), []),
+    ifMoneyTables(prisma.moneySlip.findMany({ where: recent, include: { sent: true, received: true } }), []),
   ]);
 
   // Units deleted in the same action as their (still deleted) lot are restored from the lot's
@@ -70,6 +76,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
   const unitsWithLot = new Map<string, number>();
   for (const phone of phones) if (withLot(phone)) unitsWithLot.set(phone.lotId, (unitsWithLot.get(phone.lotId) ?? 0) + 1);
 
+  const day = (date: Date) => date.toISOString().slice(0, 10);
   const rows: Row[] = [
     ...lots.map((lot) => ({ kind: "lot" as const, id: lot.id, title: `Lot ${originalLotNumber(lot.lotNumber)}`, detail: `${lot.supplier.name} · ${lot._count.phones} unit(s)${unitsWithLot.get(lot.id) ? ` · ${unitsWithLot.get(lot.id)} deleted with it` : ""} · started ${lot.purchaseDate.toISOString().slice(0, 10)}`, deletedAt: lot.deletedAt! })),
     ...phones.filter((phone) => !withLot(phone)).map((phone) => ({ kind: "phone" as const, id: phone.id, title: `IMEI ${phone.imei}`, detail: `${formatPhoneName(phone.phoneVariant)} · lot ${originalLotNumber(phone.lot.lotNumber)} · ${phone.status}`, deletedAt: phone.deletedAt! })),
@@ -92,12 +99,27 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
       detail: `Supplier payment on lot ${originalLotNumber(payment.lot.lotNumber)} · ${payment.lot.supplier.name} · paid ${payment.paidAt.toISOString().slice(0, 10)}${payment.reference ? ` · ref ${payment.reference}` : ""}`,
       deletedAt: payment.deletedAt!,
     })),
-    ...moneyTransfers.map((transfer) => ({
-      kind: "moneyTransfer" as const,
-      id: transfer.id,
-      title: `${formatMoney(transfer.lkrAmount)} for ${formatForeign(Number(transfer.foreignAmount), transfer.currency)}`,
-      detail: [`Sent ${transfer.sentDate.toISOString().slice(0, 10)}`, transfer.recipientName, transfer.reference && `ref ${transfer.reference}`, `${transfer._count.slips} slip(s)`].filter(Boolean).join(" · "),
-      deletedAt: transfer.deletedAt!,
+    ...moneySent.map((sent) => ({
+      kind: "moneySent" as const,
+      id: sent.id,
+      title: `${formatMoney(sent.lkrAmount)} sent`,
+      detail: [`Sent ${day(sent.sentDate)}`, sent.recipientName, sent.reference && `ref ${sent.reference}`, `${sent._count.links} link(s)`, `${sent._count.slips} slip(s)`].filter(Boolean).join(" · "),
+      deletedAt: sent.deletedAt!,
+    })),
+    ...moneyReceived.map((received) => ({
+      kind: "moneyReceived" as const,
+      id: received.id,
+      title: `${formatForeign(Number(received.foreignAmount), received.currency)} received`,
+      detail: [`Received ${day(received.receivedDate)}`, received.payerName, received.reference && `ref ${received.reference}`, `${received._count.links} link(s)`, `${received._count.slips} slip(s)`].filter(Boolean).join(" · "),
+      deletedAt: received.deletedAt!,
+    })),
+    ...moneyGroups.map((group) => ({ kind: "moneyGroup" as const, id: group.id, title: group.name, detail: `${day(group.fromDate)} to ${day(group.toDate)} · ${group._count.sent} sent, ${group._count.received} received`, deletedAt: group.deletedAt! })),
+    ...moneySlips.map((slip) => ({
+      kind: "moneySlip" as const,
+      id: slip.id,
+      title: slip.fileName,
+      detail: slip.sent ? `Slip of ${formatMoney(slip.sent.lkrAmount)} sent ${day(slip.sent.sentDate)}` : slip.received ? `Slip of ${formatForeign(Number(slip.received.foreignAmount), slip.received.currency)} received ${day(slip.received.receivedDate)}` : "Slip",
+      deletedAt: slip.deletedAt!,
     })),
   ].sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
 
@@ -105,7 +127,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
   const issuesByRow = new Map<string, RestoreIssue[]>(
     await Promise.all(
       rows
-        .filter((row) => row.kind === "lot" || row.kind === "phone" || row.kind === "variant" || row.kind === "payment" || row.kind === "lotPayment")
+        .filter((row) => row.kind === "lot" || row.kind === "phone" || row.kind === "variant" || row.kind === "payment" || row.kind === "lotPayment" || row.kind === "moneySlip")
         .map(async (row) => [`${row.kind}-${row.id}`, await checkRestore(row.kind, row.id)] as const)
     )
   );
@@ -120,6 +142,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
     const actor = await getServerSession(authOptions);
     if (!canViewCost(actor?.user?.role as "admin" | "manager" | "staff" | undefined)) return { ok: false, error: "Not allowed." };
     const kind = String(formData.get("kind") || "") as RecycleKind;
+    if (!KINDS.includes(kind)) return { ok: false, error: "Unknown kind of record." };
     const id = String(formData.get("id") || "");
     const result = await restoreItem(kind, id);
     if (result.ok) {
@@ -152,7 +175,7 @@ export default async function RecycleBinPage({ searchParams }: { searchParams: {
         help={
           <p>
             Anything deleted or archived in the last {SOFT_DELETE_RETENTION_DAYS} days is listed here. Restore puts it back exactly as it was. Restoring a lot opens a list of its deleted units so you can bring back all, some or none of them (units
-            can&apos;t come back without their lot). Anything that would break a rule (an IMEI or lot number now used by another record, or a lot/variant/model that is still deleted) is listed under the item in red before you restore — fix it, or restore the parent first.
+            can&apos;t come back without their lot). Nothing here can be cleared by hand: records leave only when their {SOFT_DELETE_RETENTION_DAYS} days are over. Anything that would break a rule (an IMEI or lot number now used by another record, or a lot/variant/model that is still deleted) is listed under the item in red before you restore — fix it, or restore the parent first.
           </p>
         }
       />

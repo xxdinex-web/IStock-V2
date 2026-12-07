@@ -55,9 +55,9 @@ test("money sent: saves once however often it's pressed, then clears the form", 
   await page.getByLabel("Amount in JPY").fill("100000");
   await page.getByLabel("Sent in LKR").fill("205000");
   assert.equal(await page.getByLabel("Rate", { exact: true }).inputValue(), "2.05");
-  await page.getByRole("button", { name: "Save transfer" }).evaluate((button) => { button.click(); button.click(); });
+  await page.getByRole("button", { name: "Save both" }).evaluate((button) => { button.click(); button.click(); });
   await overlay().waitFor({ timeout: 500 });
-  assert.match(await overlay().textContent(), /Saving transfer/);
+  assert.match(await overlay().textContent(), /Saving/);
   await overlay().waitFor({ state: "detached" });
   assert.equal(await page.getByLabel("Amount in JPY").inputValue(), "");
   await settle();
@@ -71,23 +71,34 @@ test("money sent: typing a rate works out the LKR, and an unusual rate is pointe
   await page.getByLabel("Amount in JPY").fill("2000");
   assert.equal(await page.getByLabel("Sent in LKR").inputValue(), "4200.00");
   await page.getByLabel("Sent in LKR").fill("42000");
-  await page.getByText(/higher than your last JPY transfer/).waitFor();
+  await page.getByText(/higher than your last JPY rate/).waitFor();
 });
 
 test("money sent: a refused save removes the loading screen and keeps what was typed", async () => {
   await page.getByLabel("Amount in JPY").fill("100");
   await page.getByLabel("Sent in LKR").fill("205");
-  await page.getByLabel("Note (optional)").fill("fail");
-  await page.getByRole("button", { name: "Save transfer" }).click();
+  await page.getByRole("group", { name: "Sent in Sri Lanka" }).getByLabel("Note (optional)").fill("fail");
+  await page.getByRole("button", { name: "Save both" }).click();
   await page.getByText("Refused by the harness.").waitFor();
   await overlay().waitFor({ state: "detached" });
   assert.equal(await page.getByLabel("Amount in JPY").inputValue(), "100");
 });
 
 test("money sent: files that aren't images or PDFs are refused", async () => {
-  await page.getByLabel("Slips", { exact: true }).setInputFiles([{ name: "a.html", mimeType: "text/html", buffer: Buffer.from("x") }, { name: "slip.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]);
+  await page.getByLabel("Slips", { exact: true }).first().setInputFiles([{ name: "a.html", mimeType: "text/html", buffer: Buffer.from("x") }, { name: "slip.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") }]);
   await page.getByText("a.html: only images and PDF files can be attached.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Remove slip.pdf" }).count(), 1);
+});
+
+test("money: sent only and received only show just that side", async () => {
+  const side = (name) => page.getByRole("group", { name });
+  assert.equal(await side("Sent in Sri Lanka").count() + (await side("Received abroad").count()), 2);
+  await page.getByRole("button", { name: "Sent only" }).click();
+  assert.equal(await side("Received abroad").count(), 0);
+  assert.equal(await page.getByLabel("Rate", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Received only" }).click();
+  assert.equal(await side("Sent in Sri Lanka").count(), 0);
+  await page.getByRole("button", { name: "Save money received" }).waitFor();
 });
 
 test("clicking a filter or tab shows Loading at once, then the content returns", async () => {

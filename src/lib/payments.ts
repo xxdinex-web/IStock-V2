@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { auditChange } from "@/lib/entity-guard";
 import { formatMoney } from "@/lib/currency";
 import { recomputeLotPayments } from "@/lib/lots";
 
@@ -34,22 +35,24 @@ export function customerPaymentDeleteConsequences(payment: { amount: unknown; pa
   ];
 }
 
-export async function softDeleteCustomerPayment(id: string) {
+export async function softDeleteCustomerPayment(id: string, userId: string | undefined) {
   const payment = await prisma.payment.findUnique({ where: { id }, include: { invoice: { select: { id: true, saleId: true } } } });
   if (!payment || payment.deletedAt) return { ok: false as const, error: "Payment not found — it may already be deleted." };
   await prisma.$transaction(async (tx) => {
     await tx.payment.update({ where: { id }, data: { deletedAt: new Date() } });
     await recomputeInvoicePayments(payment.invoiceId, tx);
+    await auditChange("SensitiveDelete", "Payment", id, userId, { saleId: payment.invoice.saleId, amount: Number(payment.amount), method: payment.method, paidAt: payment.paidAt.toISOString().slice(0, 10), reference: payment.reference }, tx);
   });
   return { ok: true as const, payment };
 }
 
-export async function softDeleteLotPayment(id: string) {
+export async function softDeleteLotPayment(id: string, userId: string | undefined) {
   const payment = await prisma.lotPayment.findUnique({ where: { id } });
   if (!payment || payment.deletedAt) return { ok: false as const, error: "Payment not found — it may already be deleted." };
   await prisma.$transaction(async (tx) => {
     await tx.lotPayment.update({ where: { id }, data: { deletedAt: new Date() } });
     await recomputeLotPayments(payment.lotId, tx);
+    await auditChange("SensitiveDelete", "LotPayment", id, userId, { lotId: payment.lotId, amount: Number(payment.amount), paidAt: payment.paidAt.toISOString().slice(0, 10), method: payment.method, reference: payment.reference }, tx);
   });
   return { ok: true as const, payment };
 }

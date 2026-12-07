@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ifMoneyTables } from "@/lib/money-transfer-data";
+import { PURGED_AUDIT_ACTIONS } from "@/lib/audit-view";
 
 /** How long a soft-deleted record is kept before it's permanently removed. */
 export const SOFT_DELETE_RETENTION_DAYS = 30;
@@ -59,8 +60,17 @@ export async function purgeExpiredSoftDeletes(now = new Date()): Promise<PurgeCo
 
   await purgeRows("suppliers", ids(await prisma.supplier.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT })), (id) => prisma.supplier.delete({ where: { id } }), counts);
 
+  // The audit trail is kept for the same 30 days. Only these actions: the table also holds company
+  // details, comments, price history and the error log, which must stay.
+  counts.audit = { deleted: (await prisma.auditLog.deleteMany({ where: { action: { in: [...PURGED_AUDIT_ACTIONS] }, createdAt: { lt: cutoff } } })).count, kept: 0 };
+
   // Last, so a database without these tables yet still purges everything above.
   await purgeRows("moneyTransfers", ids(await ifMoneyTables(prisma.moneyTransfer.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneyTransfer.delete({ where: { id } }), counts);
+
+  await purgeRows("moneySlips", ids(await ifMoneyTables(prisma.moneySlip.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneySlip.delete({ where: { id } }), counts);
+  await purgeRows("moneySent", ids(await ifMoneyTables(prisma.moneySent.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneySent.delete({ where: { id } }), counts);
+  await purgeRows("moneyReceived", ids(await ifMoneyTables(prisma.moneyReceived.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneyReceived.delete({ where: { id } }), counts);
+  await purgeRows("moneyGroups", ids(await ifMoneyTables(prisma.moneyGroup.findMany({ where: expired, select: { id: true }, take: BATCH_LIMIT }), [])), (id) => prisma.moneyGroup.delete({ where: { id } }), counts);
 
   return counts;
 }

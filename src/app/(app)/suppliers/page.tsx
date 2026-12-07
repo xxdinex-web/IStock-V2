@@ -89,8 +89,9 @@ export default async function SuppliersPage({ searchParams }: Props) {
     const id = String(formData.get("id") || "");
     if (!id) return { ok: false, error: "Missing supplier." };
     const actor = await getServerSession(authOptions);
-    await prisma.supplier.update({ where: { id }, data: { deletedAt: new Date() } });
-    await auditChange("Delete", "Supplier", id, actor?.user?.id, {});
+    const supplier = await prisma.supplier.findFirst({ where: { id, deletedAt: null }, select: { name: true } });
+    if (!supplier) return { ok: false, error: "This supplier no longer exists." };
+    await prisma.$transaction([prisma.supplier.update({ where: { id }, data: { deletedAt: new Date() } }), auditChange("Delete", "Supplier", id, actor?.user?.id, { record: supplier.name })]);
     revalidatePath("/suppliers");
     revalidatePath("/recycle-bin");
     return { ok: true };

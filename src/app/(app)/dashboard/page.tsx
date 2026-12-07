@@ -12,8 +12,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { canViewCost } from "@/lib/rbac";
 import { LotAnalytics, type LotAnalyticsRow, type LotSort } from "@/components/dashboard/lot-analytics";
-import { getMoneySentInsights } from "@/lib/money-transfer-data";
-import { formatRate } from "@/lib/money-transfers";
+import { getMoneyInsights } from "@/lib/money-transfer-data";
+import { CURRENCIES, formatForeign, formatRate } from "@/lib/money-transfers";
 import { SentChart } from "@/components/money-sent/charts";
 import { EntityLink } from "@/components/ui/entity-link";
 
@@ -91,7 +91,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
     ageDays: Math.max(0, Math.floor((Date.now() - lot.purchaseDate.getTime()) / 86_400_000)),
   }));
 
-  const [insights, moneySent] = await Promise.all([getDashboardInsights(), getMoneySentInsights()]);
+  const [insights, moneySent] = await Promise.all([getDashboardInsights(), getMoneyInsights()]);
 
   // Money still owed on sales: every unpaid / part-paid invoice on a non-voided sale.
   const openInvoices = await prisma.invoice.findMany({
@@ -154,21 +154,46 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
+  const accessoryUnits = accessories.reduce((sum, item) => sum + item.quantity, 0);
   const widgets: DashboardWidget[] = [
     { id: "monthly-sales", title: "Sales this month", value: formatMoney(insights.month.revenue), icon: "sales", change: insights.month.revenueChange, changeLabel: "vs same days last month", helper: `${insights.month.sales} sale${insights.month.sales === 1 ? "" : "s"} · avg ${formatMoney(insights.month.avgSale)}`, href: "/sales" },
     ...(showCost
       ? [{ id: "monthly-profit", title: "Gross profit this month", value: formatMoney(insights.month.profit), icon: "profit" as const, change: insights.month.profitChange, changeLabel: "vs same days last month", helper: insights.month.margin !== null ? `${insights.month.margin.toFixed(1)}% margin` : "No sales yet this month", href: "/reports" }]
       : []),
     ...(moneySent
-      ? [{ id: "money-sent", title: "Money sent this month", value: formatMoney(moneySent.monthTotal), icon: "sent" as const, change: moneySent.monthChange, changeLabel: "vs same days last month", helper: `${moneySent.monthCount} transfer${moneySent.monthCount === 1 ? "" : "s"}`, href: "/money-sent" }]
+      ? [{ id: "money-sent", title: "Money sent this month", value: formatMoney(moneySent.monthTotal), icon: "sent" as const, change: moneySent.monthChange, changeLabel: "vs same days last month", helper: `${moneySent.monthCount} payment${moneySent.monthCount === 1 ? "" : "s"}`, href: "/money-sent" }]
       : []),
+    ...(moneySent
+      ? CURRENCIES.map(({ code }) => {
+          const month = moneySent.monthReceived(code);
+          return {
+            id: `money-received-${code}`,
+            title: `${code} received this month`,
+            value: formatForeign(month.total, code),
+            icon: "received" as const,
+            change: month.change,
+            changeLabel: "vs same days last month",
+            helper: `${month.count} receipt${month.count === 1 ? "" : "s"} · ${formatMoney(month.lkrSent)} sent for ${code}`,
+            href: `/money-sent?view=received&currency=${code}&from=${moneySent.monthStart}&to=${moneySent.today}`,
+            optional: code !== "JPY",
+          };
+        })
+      : []),
+    {
+      id: "total-inventory",
+      title: "Total inventory",
+      // Purchase cost is for admins and managers; staff see how many items there are.
+      value: showCost ? formatMoney(Number(inventoryValue._sum.purchasePrice ?? 0) + accessories.reduce((sum, item) => sum + Number(item.purchasePrice) * item.quantity, 0)) : String(inStockPhones + accessoryUnits),
+      icon: "inventory",
+      helper: `${showCost ? "Purchase cost of " : ""}${inStockPhones} phone${inStockPhones === 1 ? "" : "s"} + ${accessoryUnits} other item${accessoryUnits === 1 ? "" : "s"}`,
+    },
     { id: "in-stock-phones", title: "Phones in stock", value: String(inStockPhones), icon: "phones", helper: `Retail value ${formatMoney(insights.stockRetailValue)}`, href: "/items/phones?filter=InStock" },
     { id: "low-stock", title: "Low stock alerts", value: String(lowStockTotal), icon: "alert", attention: lowStockTotal > 0, helper: lowStockTotal ? "Models/accessories at or below threshold" : "All stock above thresholds", href: "#low-stock" },
     { id: "pending-invoices", title: "Invoices pending", value: String(pendingInvoices), icon: "invoices", attention: pendingInvoices > 0, helper: unpaidTotal > 0 ? `${formatMoney(unpaidTotal)} still owed` : "Unpaid or partially paid", href: "#unpaid" },
     { id: "sales-count", title: "Completed sales", value: String(completedSales), icon: "receipt", helper: "All time", href: "/sales" },
     { id: "returns-count", title: "Returns", value: String(returnsCount), icon: "returns", helper: "All recorded returns", href: "/returns" },
     ...(showCost ? [{ id: "inventory-value", title: "Inventory cost", value: formatMoney(Number(inventoryValue._sum.purchasePrice ?? 0)), icon: "value" as const, helper: "Purchase cost of in-stock phones" }] : []),
-    { id: "accessory-stock", title: "Accessory stock", value: String(accessories.reduce((sum, item) => sum + item.quantity, 0)), icon: "accessories", helper: "Units across all categories", href: "/items/chargers" },
+    { id: "accessory-stock", title: "Accessory stock", value: String(accessoryUnits), icon: "accessories", helper: "Units across all categories", href: "/items/chargers" },
   ];
 
   const quickActions = [
@@ -188,7 +213,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
           help={
             <>
               <p>A live snapshot of the business: this month&apos;s sales compared with the same number of days last month, the last 30 days of sales, what&apos;s selling, lot progress, and stock that needs attention.</p>
-              <p>Click a tile to jump to the details. Use Customize to reorder or hide tiles — that&apos;s remembered in this browser. For date-filtered financial reports, see Reports.</p>
+              <p>Click a tile to jump to the details. Use Customize to reorder, hide or add tiles (such as money received in another currency) — that&apos;s remembered in this browser. For date-filtered financial reports, see Reports.</p>
             </>
           }
         />
@@ -254,18 +279,18 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
           <div className="min-w-0 xl:col-span-2">
             <DataTableShell
               title="Money sent — last 30 days"
-              help="LKR paid out in Sri Lanka per day, colored by the currency received abroad. Hover a day for details."
+              help="LKR paid out in Sri Lanka per day, colored by the currency received for it. Hover a day for details."
               toolbar={
                 <>
                   <span className="text-sm font-semibold text-slate-900">{formatMoney(moneySent.last30Total)}</span>
-                  <Link href="/money-sent" className="text-sm text-slate-600 underline">All transfers</Link>
+                  <Link href="/money-sent" className="text-sm text-slate-600 underline">All records</Link>
                 </>
               }
             >
               <SentChart buckets={moneySent.buckets} />
             </DataTableShell>
           </div>
-          <DataTableShell title="Your exchange rates" help="LKR per 1 unit, from your own transfers in the last 30 days. Volatility is the typical move between transfer days; it needs transfers on 3 different days.">
+          <DataTableShell title="Your exchange rates" help="LKR per 1 unit, from your own linked money sent and received in the last 30 days. Volatility is the typical move between those days; it needs 3 different days.">
             {moneySent.currencies.length ? (
               <ul className="grid gap-3 text-sm">
                 {moneySent.currencies.slice(0, 6).map((row) => (
@@ -282,7 +307,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-slate-500">No transfers in the last 30 days.</p>
+              <p className="text-sm text-slate-500">Nothing linked in the last 30 days.</p>
             )}
           </DataTableShell>
         </div>

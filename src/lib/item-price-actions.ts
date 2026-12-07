@@ -82,8 +82,10 @@ export async function updateItemPricesAction(input: {
       const check = await checkReauth(reauthForm());
       if (!check.ok) return { ok: false, field: "password", error: check.error };
     }
-    await prisma.accessory.update({ where: { id: item.id }, data: { retailPrice: retail, wholesalePrice: wholesale, ...(notes !== undefined ? { notes } : {}) } });
-    if (changes.length) await auditChange("SensitiveEdit", "Accessory", item.id, session.user.id, { changes, from: "sale popup" });
+    await prisma.$transaction([
+      prisma.accessory.update({ where: { id: item.id }, data: { retailPrice: retail, wholesalePrice: wholesale, ...(notes !== undefined ? { notes } : {}) } }),
+      ...(changes.length ? [auditChange("SensitiveEdit", "Accessory", item.id, session.user.id, { changes, changedIn: "sale popup" })] : []),
+    ]);
     for (const path of ["/items/chargers", "/items/cables", "/items/handsfree", "/items/other"]) revalidatePath(path);
     return { ok: true, retailPrice: retail, wholesalePrice: wholesale, notes: notes === undefined ? item.notes : notes };
   } catch (error) {

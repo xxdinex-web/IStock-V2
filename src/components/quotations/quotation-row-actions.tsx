@@ -57,7 +57,7 @@ export function QuotationRowActions({ quotation, large, redirectAfterDelete, can
             ? [`Sale ${quotation.convertedSaleNumber ?? ""} stays exactly as it is — it just no longer links back to this quotation.`.replace("  ", " ")]
             : []),
           "Any PDF already sent to the customer stays with them, but it can't be reopened or converted here.",
-          "No stock or money is affected. This is permanent; a full copy of the quotation is kept in the activity log.",
+          "No stock or money is affected. This is permanent; a full copy of the quotation is kept on the Audit page for 30 days.",
         ]}
       />
     </>

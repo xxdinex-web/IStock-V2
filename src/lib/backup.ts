@@ -29,8 +29,11 @@ const ENTITY_ORDER = [
   "expense",
   "taxPayment",
   "taxPaymentReceipt",
-  "moneyTransfer",
-  "moneyTransferSlip",
+  "moneyGroup",
+  "moneySent",
+  "moneyReceived",
+  "moneyLink",
+  "moneySlip",
 ] as const;
 
 export type EntityName = (typeof ENTITY_ORDER)[number];
@@ -73,7 +76,7 @@ async function collectBackup(): Promise<BackupFile> {
     const rows = delegate.findMany({ orderBy: { createdAt: "asc" } }).catch(() =>
       delegate.findMany({}),
     );
-    data[entity] = entity === "moneyTransfer" || entity === "moneyTransferSlip" ? await ifMoneyTables(rows, []) : await rows;
+    data[entity] = entity.startsWith("money") ? await ifMoneyTables(rows, []) : await rows;
   }
   const auditRecords = (await prisma.auditLog.findMany({ where: { action: { in: BUSINESS_AUDIT_ACTIONS } }, orderBy: { createdAt: "asc" } })) as unknown as Record<string, unknown>[];
   return { version: BACKUP_VERSION, exportedAt: new Date().toISOString(), data, auditRecords };
@@ -94,7 +97,7 @@ function fileKeys(backup: BackupFile): string[] {
   for (const row of backup.data.payment ?? []) add(row.proofImageUrl);
   for (const row of backup.data.expense ?? []) add(row.receiptUrl);
   for (const row of backup.data.taxPaymentReceipt ?? []) add(row.fileUrl);
-  for (const row of backup.data.moneyTransferSlip ?? []) add(row.fileUrl);
+  for (const row of backup.data.moneySlip ?? []) add(row.fileUrl);
   for (const row of backup.data.invoice ?? []) add(row.pdfUrl);
   for (const row of backup.data.returnInvoice ?? []) add(row.pdfUrl);
   for (const row of backup.auditRecords ?? []) {
@@ -275,6 +278,19 @@ function contentTypeFor(key: string) {
   return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", pdf: "application/pdf" } as Record<string, string>)[extension] ?? "application/octet-stream";
 }
 
+/**
+ * Backups made before money sent and received were separate records: each transfer becomes one of
+ * each, linked, under the same ids the database migration gave them (so nothing is added twice).
+ */
+export function splitOldTransfers(data: Record<string, Record<string, unknown>[]>) {
+  const transfers = data.moneyTransfer;
+  if (!Array.isArray(transfers) || data.moneySent) return;
+  data.moneySent = transfers.map(({ currency: _currency, foreignAmount: _amount, ...sent }) => sent);
+  data.moneyReceived = transfers.map((row) => ({ id: row.id, submissionKey: row.submissionKey, receivedDate: row.sentDate, currency: row.currency, foreignAmount: row.foreignAmount, createdById: row.createdById, deletedAt: row.deletedAt, createdAt: row.createdAt, updatedAt: row.updatedAt }));
+  data.moneyLink = transfers.map((row) => ({ id: row.id, sentId: row.id, receivedId: row.id, createdAt: row.createdAt }));
+  data.moneySlip = (data.moneyTransferSlip ?? []).map(({ moneyTransferId, ...slip }) => ({ ...slip, sentId: moneyTransferId }));
+}
+
 export async function importBackup(fileText: string, currentUserId: string): Promise<{ summary: ImportSummary; invalid: boolean }> {
   let parsed: BackupFile;
   try {
@@ -286,6 +302,7 @@ export async function importBackup(fileText: string, currentUserId: string): Pro
     return { summary: [], invalid: true };
   }
 
+  splitOldTransfers(parsed.data);
   const summary: ImportSummary = [];
   // Each table is checked with a couple of queries (not one per record) so a big backup finishes
   // well inside the server's time limit. Only missing rows are added; nothing is changed.

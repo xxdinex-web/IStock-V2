@@ -146,10 +146,11 @@ export default async function LotsPage({ searchParams }: Props) {
 
   async function deleteLot(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentUser())) return SIGNED_OUT;
+    const user = await currentUser();
+    if (!user) return SIGNED_OUT;
     const check = await checkReauth(formData);
     if (!check.ok) return check;
-    const result = await softDeleteLot(String(formData.get("id") || ""));
+    const result = await softDeleteLot(String(formData.get("id") || ""), user.id);
     if (!result.ok) return result;
     revalidatePath("/lots");
     revalidatePath("/items/phones");

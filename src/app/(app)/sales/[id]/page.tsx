@@ -55,9 +55,8 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
       const id = String(formData.get("id") || "");
       const owned = await prisma.payment.findFirst({ where: { id, invoice: { saleId: params.id } }, select: { id: true } });
       if (!owned) return { ok: false, error: "Payment not found on this sale." };
-      const result = await softDeleteCustomerPayment(id);
+      const result = await softDeleteCustomerPayment(id, actor?.user?.id);
       if (!result.ok) return result;
-      await auditChange("SensitiveDelete", "Payment", id, actor?.user?.id, { saleId: params.id, amount: Number(result.payment.amount), method: result.payment.method, paidAt: result.payment.paidAt.toISOString().slice(0, 10), reference: result.payment.reference });
       for (const path of [`/sales/${params.id}`, "/sales", "/dashboard", "/reports", "/customers", "/recycle-bin", "/lite"]) revalidatePath(path);
       return { ok: true };
     });
@@ -78,9 +77,8 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
       } catch {
         // default: restock everything
       }
-      const result = await deleteSale(params.id, choices);
+      const result = await deleteSale(params.id, choices, actor?.user?.id);
       if (!result.ok) return result;
-      await auditChange("SensitiveDelete", "Sale", params.id, actor?.user?.id, { deleted: result.snapshot, restocked: result.restocked, removed: result.removed });
       for (const path of ["/sales", "/dashboard", "/reports", "/customers", "/items/phones", "/items/chargers", "/items/cables", "/items/handsfree", "/items/other", "/lots", "/quotations", "/recycle-bin", "/lite"]) revalidatePath(path);
       return { ok: true };
     });
@@ -182,11 +180,11 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
         if (!customer || customer.deletedAt) return { ok: false, error: "That customer doesn't exist or is deleted." };
         newName = customer.name;
       }
-      await prisma.sale.update({ where: { id: params.id }, data: { customerId } });
       const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "Sale", params.id, actor?.user?.id, {
-        changes: [{ field: "customer", before: current.customer?.name ?? "Walk-in", after: newName }],
-      });
+      await prisma.$transaction([
+        prisma.sale.update({ where: { id: params.id }, data: { customerId } }),
+        auditChange("SensitiveEdit", "Sale", params.id, actor?.user?.id, { changes: [{ field: "customer", before: current.customer?.name ?? "Walk-in", after: newName }] }),
+      ]);
       revalidatePath(`/sales/${params.id}`);
       revalidatePath("/sales");
       revalidatePath("/customers");

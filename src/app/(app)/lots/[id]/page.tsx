@@ -31,7 +31,7 @@ import { softDeleteLotPayment } from "@/lib/payments";
 import { BookmarkButton } from "@/components/items/bookmark-button";
 import { priceChangeLogs } from "@/lib/price-history";
 import { findImeiOwner, liveImeiOwners } from "@/lib/imei";
-import { editPhoneUnit } from "@/lib/phone-units";
+import { editPhoneUnit, softDeletePhone } from "@/lib/phone-units";
 import { createPhoneExpense, expenseCategories, listPhoneExpenses } from "@/lib/unit-expenses";
 import { UnitEditProvider } from "@/components/items/unit-edit";
 import { EntityLink } from "@/components/ui/entity-link";
@@ -345,9 +345,10 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function editShippingCost(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentManager())) return MANAGERS_ONLY;
+    const user = await currentManager();
+    if (!user) return MANAGERS_ONLY;
 
-    const currentLot = await prisma.lot.findUnique({ where: { id: params.id }, select: { status: true, fxDetails: true } });
+    const currentLot = await prisma.lot.findUnique({ where: { id: params.id }, select: { status: true, fxDetails: true, shippingCost: true } });
     if (!currentLot) return { ok: false, error: "Lot not found." };
 
     if (currentLot.status === "Cleared") {
@@ -367,10 +368,11 @@ export default async function LotDetailPage({ params }: { params: { id: string }
     }
     const mergedFx = { ...(currentLot.fxDetails as Record<string, unknown> | null), ...(fxUpdate ? { shippingCost: fxUpdate } : {}) };
 
-    await prisma.lot.update({
-      where: { id: params.id },
-      data: { shippingCost, fxDetails: Object.keys(mergedFx).length ? (mergedFx as Prisma.InputJsonValue) : undefined },
-    });
+    const changes = diffFields({ shippingCost: currentLot.shippingCost }, { shippingCost });
+    await prisma.$transaction([
+      prisma.lot.update({ where: { id: params.id }, data: { shippingCost, fxDetails: Object.keys(mergedFx).length ? (mergedFx as Prisma.InputJsonValue) : undefined } }),
+      ...(changes.length ? [auditChange("SensitiveEdit", "Lot", params.id, user.id, { changes })] : []),
+    ]);
 
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/lots");
@@ -379,7 +381,8 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function editClearanceCharges(formData: FormData): Promise<ActionResult> {
     "use server";
-    if (!(await currentManager())) return MANAGERS_ONLY;
+    const user = await currentManager();
+    if (!user) return MANAGERS_ONLY;
     // Cleared is terminal — there's no later stage these could belong to, so this is
     // always a same-stage correction and never re-auth gated.
 
@@ -399,13 +402,15 @@ export default async function LotDetailPage({ params }: { params: { id: string }
       }
     }
 
-    const currentLot = await prisma.lot.findUnique({ where: { id: params.id }, select: { fxDetails: true } });
-    const mergedFx = { ...(currentLot?.fxDetails as Record<string, unknown> | null), ...fxUpdates };
+    const currentLot = await prisma.lot.findUnique({ where: { id: params.id }, select: { fxDetails: true, taxCost: true, customsCost: true, otherCost: true } });
+    if (!currentLot) return { ok: false, error: "Lot not found." };
+    const mergedFx = { ...(currentLot.fxDetails as Record<string, unknown> | null), ...fxUpdates };
 
-    await prisma.lot.update({
-      where: { id: params.id },
-      data: { taxCost, customsCost, otherCost, fxDetails: Object.keys(mergedFx).length ? (mergedFx as Prisma.InputJsonValue) : undefined },
-    });
+    const changes = diffFields(currentLot, { taxCost, customsCost, otherCost });
+    await prisma.$transaction([
+      prisma.lot.update({ where: { id: params.id }, data: { taxCost, customsCost, otherCost, fxDetails: Object.keys(mergedFx).length ? (mergedFx as Prisma.InputJsonValue) : undefined } }),
+      ...(changes.length ? [auditChange("SensitiveEdit", "Lot", params.id, user.id, { changes })] : []),
+    ]);
 
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/lots");
@@ -425,7 +430,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
       if (!check.ok) return check;
     }
 
-    const existingPhone = await prisma.phone.findUnique({ where: { id }, select: { imei: true, lotId: true, retailPrice: true, wholesalePrice: true } });
+    const existingPhone = await prisma.phone.findUnique({ where: { id }, select: { imei: true, lotId: true, retailPrice: true, wholesalePrice: true, purchasePrice: true, tagCost: true, batteryCost: true } });
     if (!existingPhone || existingPhone.lotId !== params.id) return { ok: false, error: "Unit not found in this lot." };
     const imei = String(formData.get("imei") ?? existingPhone.imei).trim();
     if (!imei) return { ok: false, error: "IMEI can't be empty." };
@@ -452,7 +457,13 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
     const actingUser = await getServerSession(authOptions);
     const priceLogs = priceChangeLogs(id, actingUser?.user?.id, existingPhone, { retailPrice, wholesalePrice });
-    await prisma.$transaction([prisma.phone.update({ where: { id }, data }), ...(priceLogs.length ? [prisma.auditLog.createMany({ data: priceLogs })] : [])]);
+    // Retail and wholesale have their own history (priceLogs); the rest goes to the audit log.
+    const changes = diffFields(existingPhone, { imei, purchasePrice, tagCost, batteryCost });
+    await prisma.$transaction([
+      prisma.phone.update({ where: { id }, data }),
+      ...(priceLogs.length ? [prisma.auditLog.createMany({ data: priceLogs })] : []),
+      ...(changes.length ? [auditChange("SensitiveEdit", "Phone", id, actingUser?.user?.id, { record: existingPhone.imei, changes })] : []),
+    ]);
 
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/items/phones");
@@ -493,11 +504,11 @@ export default async function LotDetailPage({ params }: { params: { id: string }
     if (next.lotNumber !== current.lotNumber && (await prisma.lot.findUnique({ where: { lotNumber: next.lotNumber }, select: { id: true } }))) {
       return { ok: false, error: `Lot number ${next.lotNumber} is already used by another lot.` };
     }
-    await prisma.lot.update({ where: { id: params.id }, data: { ...next, purchaseDate: new Date(next.purchaseDate) } });
-    if (sensitive.length) {
-      const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "Lot", params.id, actor?.user?.id, { changes });
-    }
+    const actor = await getServerSession(authOptions);
+    await prisma.$transaction([
+      prisma.lot.update({ where: { id: params.id }, data: { ...next, purchaseDate: new Date(next.purchaseDate) } }),
+      ...(sensitive.length ? [auditChange("SensitiveEdit", "Lot", params.id, actor?.user?.id, { changes })] : []),
+    ]);
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/lots");
     return { ok: true };
@@ -524,14 +535,12 @@ export default async function LotDetailPage({ params }: { params: { id: string }
     const sensitive = changes.filter((change) => change.field === "amount" || change.field === "paidAt");
     const guard = await requireReauthWhen(formData, sensitive.length > 0);
     if (!guard.ok) return guard;
+    const actor = await getServerSession(authOptions);
     await prisma.$transaction(async (tx) => {
       await tx.lotPayment.update({ where: { id }, data: { ...next, paidAt: new Date(next.paidAt) } });
       await recomputeLotPayments(params.id, tx);
+      if (sensitive.length) await auditChange("SensitiveEdit", "LotPayment", id, actor?.user?.id, { lotId: params.id, changes }, tx);
     });
-    if (sensitive.length) {
-      const actor = await getServerSession(authOptions);
-      await auditChange("SensitiveEdit", "LotPayment", id, actor?.user?.id, { lotId: params.id, changes });
-    }
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/lots");
     revalidatePath("/dashboard");
@@ -548,10 +557,8 @@ export default async function LotDetailPage({ params }: { params: { id: string }
     const owned = await prisma.lotPayment.findFirst({ where: { id, lotId: params.id, deletedAt: null }, select: { id: true } });
     if (!owned) return { ok: false, error: "Payment not found." };
     // Soft delete: the payment goes to the Recycle Bin and the lot's paid total is recomputed.
-    const result = await softDeleteLotPayment(id);
+    const result = await softDeleteLotPayment(id, actor?.user?.id);
     if (!result.ok) return result;
-    const payment = result.payment;
-    await auditChange("SensitiveDelete", "LotPayment", id, actor?.user?.id, { lotId: params.id, amount: Number(payment.amount), paidAt: payment.paidAt.toISOString().slice(0, 10), method: payment.method, reference: payment.reference });
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/lots");
     revalidatePath("/dashboard");
@@ -566,11 +573,9 @@ export default async function LotDetailPage({ params }: { params: { id: string }
     const check = await checkReauth(formData);
     if (!check.ok) return check;
     const cascade = formData.get("cascade") === "1";
-    const impact = await lotDeleteImpact(params.id);
-    const result = await softDeleteLot(params.id, { cascade });
-    if (!result.ok) return result;
     const actor = await getServerSession(authOptions);
-    await auditChange("SensitiveDelete", "Lot", params.id, actor?.user?.id, { cascade, units: result.units, soldUnits: impact?.sold ?? 0, deleted: impact?.deleted ?? [], kept: impact?.kept ?? [] });
+    const result = await softDeleteLot(params.id, actor?.user?.id, { cascade });
+    if (!result.ok) return result;
     revalidatePath("/lots");
     revalidatePath("/recycle-bin");
     revalidatePath("/items/phones");
@@ -619,10 +624,8 @@ export default async function LotDetailPage({ params }: { params: { id: string }
 
   async function archivePhone(formData: FormData) {
     "use server";
-    await requireUser();
-    const id = String(formData.get("id") || "");
-    if (!id) return;
-    await prisma.phone.update({ where: { id }, data: { deletedAt: new Date() } });
+    const user = await requireUser();
+    await softDeletePhone(String(formData.get("id") || ""), user.id);
     revalidatePath(`/lots/${params.id}`);
     revalidatePath("/items/phones");
   }
@@ -963,7 +966,7 @@ export default async function LotDetailPage({ params }: { params: { id: string }
                               `Paid to the supplier drops from ${formatMoney(lot.amountPaid)} to ${formatMoney(Number(lot.amountPaid) - Number(payment.amount))}; remaining owed rises to ${formatMoney(Math.max(0, totalCost - (Number(lot.amountPaid) - Number(payment.amount))))}.`,
                               `The lot's payment status is recalculated (currently ${lot.paymentStatus}).`,
                               paymentProofLinks[i] ? "Its attached payment slip goes with it and comes back if you restore it." : "No payment slip is attached.",
-                              "The payment goes to the Recycle Bin for 30 days — restoring it puts the money back on this lot. The deletion is recorded in the activity log.",
+                              "The payment goes to the Recycle Bin for 30 days — restoring it puts the money back on this lot. The deletion is recorded on the Audit page.",
                             ]}
                           />
                         </div>

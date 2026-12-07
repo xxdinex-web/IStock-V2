@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { auditChange } from "@/lib/entity-guard";
 import { formatMoney } from "@/lib/currency";
 import { formatSaleItemName } from "@/lib/format-item-name";
 
@@ -51,7 +52,7 @@ export function saleDeleteImpact(sale: SaleForDelete) {
     sale.invoice?.payments.length ? `${sale.invoice.payments.length} customer payment(s) totalling ${formatMoney(paid)} are deleted — refund the customer separately if needed.` : "No payments were recorded on it.",
     ...(sale.sourceQuotation ? [`Quotation ${sale.sourceQuotation.quoteNumber} is unlinked from it and goes back to "Accepted".`] : []),
     "Each item below is restocked or removed from inventory, as you choose.",
-    "A full copy of the sale is kept in the audit log; the sale itself can't be restored.",
+    "A full copy of the sale is kept on the Audit page for 30 days; the sale itself can't be restored.",
   ];
   const blocked = sale.returns.length
     ? `This sale has ${sale.returns.length} return(s) (${sale.returns.map((ret) => ret.returnNumber).join(", ")}). Delete those on the Returns page first — they already moved the stock back.`
@@ -59,13 +60,17 @@ export function saleDeleteImpact(sale: SaleForDelete) {
   return { lines, consequences, blocked };
 }
 
-export async function deleteSale(id: string, choices: Record<string, LineChoice>): Promise<{ ok: true; snapshot: unknown; restocked: number; removed: number } | { ok: false; error: string }> {
+export async function deleteSale(id: string, choices: Record<string, LineChoice>, userId: string | undefined): Promise<{ ok: true; snapshot: unknown; restocked: number; removed: number } | { ok: false; error: string }> {
   const sale = await loadSaleForDelete(id);
   if (!sale) return { ok: false, error: "Sale not found — it may already be deleted." };
   const impact = saleDeleteImpact(sale);
   if (impact.blocked) return { ok: false, error: impact.blocked };
-  const { restocked, removed } = await prisma.$transaction((tx) => applySaleDelete(tx, sale, choices));
-  return finishResult(sale, choices, restocked, removed);
+  return prisma.$transaction(async (tx) => {
+    const { restocked, removed } = await applySaleDelete(tx, sale, choices);
+    const result = finishResult(sale, choices, restocked, removed);
+    await auditChange("SensitiveDelete", "Sale", id, userId, { record: sale.saleNumber, restocked, removed, deleted: result.snapshot }, tx);
+    return result;
+  });
 }
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];

@@ -4,8 +4,8 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { ACCESS_TOKEN_TTL_MS, REFRESH_TOKEN_TTL_MS } from "@/lib/auth-constants";
 
-const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_LOCKOUT_THRESHOLD = 5;
+export const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+export const LOGIN_LOCKOUT_THRESHOLD = 5;
 
 /**
  * Verifies a username+password pair against the User table (active accounts only),
